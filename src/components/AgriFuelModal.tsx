@@ -26,12 +26,12 @@ import {
   fetchLiveChuData,
   fetchLiveUsdCadRate,
   calculateCashGrain,
-  ONTARIO_ELEVATOR_PRESETS,
+  loadSavedBasis,
+  saveBasis,
   SprayCondition,
   SoilTelemetry,
   CommodityFuture,
   ChuSeasonSummary,
-  OntarioElevatorPreset,
 } from '../services/agri';
 import { WeatherTelemetry } from '../services/types';
 import { BurnStatusCard } from './BurnStatusCard';
@@ -55,11 +55,11 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
   const [soil, setSoil] = useState<SoilTelemetry | null>(null);
   const [commodities, setCommodities] = useState<CommodityFuture[]>([]);
   const [chuData, setChuData] = useState<ChuSeasonSummary | null>(null);
-  const [usdCadRate, setUsdCadRate] = useState<number>(1.40);
+  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
   const [plantingDate, setPlantingDate] = useState<string>(`${new Date().getFullYear()}-05-01`);
   const [selectedCrop, setSelectedCrop] = useState<'corn' | 'soy' | 'wheat'>('corn');
-  const [selectedElevator, setSelectedElevator] = useState<OntarioElevatorPreset>(ONTARIO_ELEVATOR_PRESETS[0]);
-  const [customBasis, setCustomBasis] = useState<number>(1.25);
+  // The user's own elevator basis (no public feed has it), remembered per crop in this browser
+  const [customBasis, setCustomBasis] = useState<number | null>(() => loadSavedBasis('corn'));
   const [fieldAcres, setFieldAcres] = useState<number>(100);
   const [fieldYield, setFieldYield] = useState<number>(195); // bu/acre
   const [loading, setLoading] = useState<boolean>(false);
@@ -106,32 +106,32 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
       name: 'Corn (CBOT ZC=F)',
       symbol: 'ZC=F',
       buPerTonne: 39.368,
-      defaultBasis: selectedElevator.cornBasisCad,
       defaultYield: 195,
     },
     soy: {
       name: 'Soybeans (CBOT ZS=F)',
       symbol: 'ZS=F',
       buPerTonne: 36.744,
-      defaultBasis: selectedElevator.soybeanBasisCad,
       defaultYield: 52,
     },
     wheat: {
       name: 'SRW Wheat (CBOT ZW=F)',
       symbol: 'ZW=F',
       buPerTonne: 36.744,
-      defaultBasis: selectedElevator.wheatBasisCad,
       defaultYield: 88,
     },
   }[selectedCrop];
 
   const currentCommodity = commodities.find((c) => c.symbol === cropConfig.symbol);
-  const cbotUsdPrice = currentCommodity?.price ?? (selectedCrop === 'corn' ? 4.25 : selectedCrop === 'soy' ? 10.15 : 5.8);
+  const cbotUsdPrice = currentCommodity?.price ?? null;
 
-  const cashMath = calculateCashGrain(cbotUsdPrice, customBasis, usdCadRate, cropConfig.buPerTonne);
+  const cashMath =
+    cbotUsdPrice !== null && customBasis !== null && usdCadRate !== null
+      ? calculateCashGrain(cbotUsdPrice, customBasis, usdCadRate, cropConfig.buPerTonne)
+      : null;
   const totalBushels = Math.round(fieldAcres * fieldYield);
   const totalTonnes = Math.round((totalBushels / cropConfig.buPerTonne) * 10) / 10;
-  const totalGrossCad = Math.round(totalBushels * cashMath.cashCadPerBu);
+  const totalGrossCad = cashMath ? Math.round(totalBushels * cashMath.cashCadPerBu) : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 font-mono select-none">
@@ -399,9 +399,9 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                       </span>
                       <div className="flex items-baseline gap-1.5">
                         <span className="text-xl font-tactical font-bold text-teal-400">
-                          {soil.et0Mm}
+                          {soil.et0Mm ?? '—'}
                         </span>
-                        <span className="text-xs text-slate-400">mm/hr</span>
+                        <span className="text-xs text-slate-400">mm today</span>
                       </div>
                       <p className="text-[10px] text-slate-500 mt-1">Crop water loss index (ET0)</p>
                     </div>
@@ -541,35 +541,10 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                 <div>
                   <span className="text-[10px] text-slate-400 uppercase block">Live Exchange Rate</span>
                   <span className="font-tactical font-bold text-emerald-400 text-sm">
-                    1 USD = ${usdCadRate.toFixed(4)} CAD
+                    {usdCadRate !== null ? `1 USD = $${usdCadRate.toFixed(4)} CAD` : 'Unavailable'}
                   </span>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 uppercase block">Elevator Preset</span>
-                  <select
-                    value={selectedElevator.name}
-                    onChange={(e) => {
-                      const elev = ONTARIO_ELEVATOR_PRESETS.find((p) => p.name === e.target.value);
-                      if (elev) {
-                        setSelectedElevator(elev);
-                        setCustomBasis(
-                          selectedCrop === 'corn'
-                            ? elev.cornBasisCad
-                            : selectedCrop === 'soy'
-                            ? elev.soybeanBasisCad
-                            : elev.wheatBasisCad
-                        );
-                      }
-                    }}
-                    className="bg-black/60 border border-slate-700 text-white rounded px-2 py-1 text-xs cursor-pointer"
-                  >
-                    {ONTARIO_ELEVATOR_PRESETS.map((p) => (
-                      <option key={p.name} value={p.name}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <span className="text-[10px] text-slate-500">Yahoo Finance</span>
               </div>
 
               {/* Crop Selector Tabs */}
@@ -580,13 +555,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                     onClick={() => {
                       setSelectedCrop(crop);
                       setFieldYield(crop === 'corn' ? 195 : crop === 'soy' ? 52 : 88);
-                      setCustomBasis(
-                        crop === 'corn'
-                          ? selectedElevator.cornBasisCad
-                          : crop === 'soy'
-                          ? selectedElevator.soybeanBasisCad
-                          : selectedElevator.wheatBasisCad
-                      );
+                      setCustomBasis(loadSavedBasis(crop));
                     }}
                     className={`py-2 px-3 rounded text-xs font-tactical font-bold border cursor-pointer transition-colors ${
                       selectedCrop === crop
@@ -604,22 +573,28 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                 <div className="flex items-center justify-between text-xs border-b border-slate-800 pb-2">
                   <span className="text-slate-400">CBOT Futures Contract</span>
                   <span className="font-bold text-white font-tactical">
-                    ${cbotUsdPrice.toFixed(2)} USD/bu
+                    {cbotUsdPrice !== null ? `$${cbotUsdPrice.toFixed(2)} USD/bu` : 'Unavailable'}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-slate-300 font-bold block">Local Elevator Basis</span>
-                    <span className="text-[10px] text-slate-500">Over CBOT in CAD $/bu</span>
+                    <span className="text-slate-300 font-bold block">Your Elevator's Basis</span>
+                    <span className="text-[10px] text-slate-500">CAD $/bu over CBOT, from your elevator's bid sheet</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-slate-400 text-xs">+$</span>
                     <input
                       type="number"
                       step="0.05"
-                      value={customBasis}
-                      onChange={(e) => setCustomBasis(parseFloat(e.target.value) || 0)}
+                      value={customBasis ?? ''}
+                      placeholder="enter"
+                      aria-label="Your elevator's basis in CAD dollars per bushel"
+                      onChange={(e) => {
+                        const v = e.target.value === '' ? null : Number(e.target.value);
+                        setCustomBasis(v);
+                        saveBasis(selectedCrop, v);
+                      }}
                       className="w-20 bg-black border border-slate-700 rounded px-2 py-1 text-xs text-emerald-400 font-bold text-right"
                     />
                     <span className="text-slate-500 text-xs">CAD</span>
@@ -631,7 +606,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                   <div className="bg-black/70 p-3 rounded border border-emerald-500/30 text-center">
                     <span className="text-[10px] text-slate-400 uppercase block">Farmgate Cash Price</span>
                     <div className="text-2xl font-tactical font-black text-emerald-400 mt-0.5">
-                      ${cashMath.cashCadPerBu.toFixed(2)}
+                      {cashMath ? `$${cashMath.cashCadPerBu.toFixed(2)}` : '-'}
                     </div>
                     <span className="text-[10px] text-slate-500">CAD / Bushel</span>
                   </div>
@@ -639,7 +614,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                   <div className="bg-black/70 p-3 rounded border border-cyan-500/30 text-center">
                     <span className="text-[10px] text-slate-400 uppercase block">Metric Tonne Cash</span>
                     <div className="text-2xl font-tactical font-black text-cyan-400 mt-0.5">
-                      ${cashMath.cashCadPerTonne.toFixed(2)}
+                      {cashMath ? `$${cashMath.cashCadPerTonne.toFixed(2)}` : '-'}
                     </div>
                     <span className="text-[10px] text-slate-500">CAD / Tonne ({cropConfig.buPerTonne} bu/MT)</span>
                   </div>
@@ -684,7 +659,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                   <div className="text-right">
                     <span className="text-[10px] text-slate-500 uppercase block">Est. Gross Revenue</span>
                     <span className="font-tactical font-bold text-emerald-400 text-sm">
-                      ${totalGrossCad.toLocaleString()} CAD
+                      {totalGrossCad !== null ? `$${totalGrossCad.toLocaleString()} CAD` : 'Enter your basis'}
                     </span>
                   </div>
                 </div>

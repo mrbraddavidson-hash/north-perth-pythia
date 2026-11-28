@@ -1,5 +1,5 @@
 // Real-Time Doppler Weather Radar Service (Global & Canadian High-Res Composite)
-// Feeds from Exeter (WSO), King City, and Great Lakes Doppler Radar Mesh via RainViewer API
+// RainViewer's public radar composite (built from national radar networks, including Environment Canada's)
 
 export interface RadarFrame {
   time: number;

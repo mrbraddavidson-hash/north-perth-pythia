@@ -66,7 +66,7 @@ export const LayerControlPanel: React.FC<LayerControlPanelProps> = ({
     {
       key: 'agriHubs',
       label: 'Grain Elevators & Ag Hubs',
-      sublabel: 'P&H, Hensall, Snobelen, Auction',
+      sublabel: 'Hensall, Snobelen, auction, mills',
       icon: <Building2 className="w-4 h-4" />,
       color: 'text-emerald-400',
       badge: '7 HUBS',
@@ -82,7 +82,7 @@ export const LayerControlPanel: React.FC<LayerControlPanelProps> = ({
     {
       key: 'radar',
       label: 'Live Doppler Radar',
-      sublabel: 'Exeter WSO High-Res Composite',
+      sublabel: 'RainViewer radar composite',
       icon: <CloudRain className="w-4 h-4" />,
       color: 'text-cyan-400',
       badge: 'LIVE DOPPLER',
@@ -90,7 +90,7 @@ export const LayerControlPanel: React.FC<LayerControlPanelProps> = ({
     {
       key: 'squall',
       label: 'Huron Squall Streamers',
-      sublabel: 'Lake Effect Vector Model',
+      sublabel: 'Site estimate, not official',
       icon: <Wind className="w-4 h-4" />,
       color: 'text-blue-400',
       badge: 'SQUALL',

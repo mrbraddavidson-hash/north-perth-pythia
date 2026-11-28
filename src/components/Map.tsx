@@ -113,7 +113,7 @@ export const MapView: React.FC<MapProps> = ({
   const ecccRadarLayerRef = useRef<L.TileLayer.WMS | null>(null);
   const droughtLayerRef = useRef<L.TileLayer.WMS | null>(null);
 
-  // Live Doppler Weather Radar State (Exeter Composite Mesh)
+  // Live radar state (RainViewer composite)
   const [radarEngine, setRadarEngine] = useState<'loop' | 'eccc'>('loop');
   const [radarData, setRadarData] = useState<RadarData | null>(null);
   const [radarFrameIndex, setRadarFrameIndex] = useState<number>(-1);
@@ -373,7 +373,7 @@ export const MapView: React.FC<MapProps> = ({
           maxNativeZoom: 7, // RainViewer free tier caps native zoom at 7; Leaflet smoothly upscales
           opacity: 0,
           zIndex: 20,
-          attribution: '© RainViewer / Exeter WSO Doppler',
+          attribution: '© RainViewer',
         });
         radarTileLayersRef.current[key] = layer;
       }
@@ -609,10 +609,6 @@ export const MapView: React.FC<MapProps> = ({
           mapInstanceRef.current?.flyTo([hub.lat, hub.lng], 14, { duration: 1 });
         });
 
-      const servicesHtml = hub.services
-        .map((s) => `<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">${s}</span>`)
-        .join(' ');
-
       marker.bindPopup(`
         <div class="p-2 space-y-1.5 font-mono text-xs max-w-xs">
           <div class="flex items-center justify-between border-b border-emerald-500/30 pb-1">
@@ -620,8 +616,8 @@ export const MapView: React.FC<MapProps> = ({
           </div>
           <div class="text-[10px] text-amber-300 font-bold">${hub.category.replace('_', ' ')} // ${hub.town}</div>
           <p class="text-[11px] text-slate-300 leading-relaxed">${hub.description}</p>
-          <div class="pt-1 border-t border-slate-800 flex flex-wrap gap-1">
-            ${servicesHtml}
+          <div class="pt-1 border-t border-slate-800 text-[10px] text-slate-400">
+            ${hub.address}${hub.approximatePin ? ' · pin approximate' : ''}
           </div>
         </div>
       `);
@@ -827,7 +823,7 @@ export const MapView: React.FC<MapProps> = ({
           <div class="text-[11px] text-slate-300">Station ID: <span class="text-white font-bold">${gauge.stationId}</span></div>
           <div class="text-[11px] text-slate-300">Water Level: <span class="text-emerald-300 font-bold">${gauge.waterLevelMeters.toFixed(3)} m</span></div>
           <div class="text-[11px] text-slate-300">Discharge Flow: <span class="text-cyan-300 font-bold">${gauge.dischargeM3s.toFixed(3)} m³/s</span></div>
-          <div class="text-[11px] text-slate-300">Status: <span class="text-emerald-400 font-semibold">${gauge.floodStageAlert}</span></div>
+          <div class="text-[11px] text-slate-300">Trend: <span class="text-emerald-400 font-semibold">${gauge.trend}</span></div>
           <div class="text-[10px] text-emerald-400 pt-1 font-semibold">• LIVE WATEROFFICE TELEMETRY</div>
         </div>
       `);
@@ -903,10 +899,8 @@ export const MapView: React.FC<MapProps> = ({
     polygon.bindPopup(`
       <div class="p-2 space-y-1.5 text-xs font-mono max-w-[280px]">
         <div class="font-bold text-sky-400 text-sm border-b border-sky-500/30 pb-1 flex items-center gap-1.5">
-          <span>LAKE HURON SQUALL TRAJECTORY</span>
+          <span>LAKE-EFFECT SNOW (SITE ESTIMATE)</span>
         </div>
-        <div class="text-[11px] text-slate-300">Fetch Origin: <span class="text-white font-bold">Goderich / Shoreline</span></div>
-        <div class="text-[11px] text-slate-300">Vector Path: <span class="text-sky-300 font-semibold">Hwy 86 & Hwy 23 Corridor</span></div>
         <div class="text-[10px] text-slate-400 leading-normal">
           ${squallTrajectory?.summary || 'Lake effect squall streamer corridor projected downwind across North Perth.'}
         </div>

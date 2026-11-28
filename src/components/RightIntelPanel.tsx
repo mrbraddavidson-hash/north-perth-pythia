@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import {
   Sprout,
   Flame,
@@ -50,13 +50,14 @@ import {
   fetchLiveUsdCadRate,
   calculateCashGrain,
   calculateDairyHeatStress,
-  ONTARIO_ELEVATOR_PRESETS,
+  loadSavedBasis,
+  saveBasis,
+  GrainCrop,
   NORTH_PERTH_AGRI_HUBS,
   SprayCondition,
   SoilTelemetry,
   CommodityFuture,
   ChuSeasonSummary,
-  OntarioElevatorPreset,
   LivestockStressTelemetry,
   AgriHubLocation,
 } from '../services/agri';
@@ -106,12 +107,16 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
   const [soil, setSoil] = useState<SoilTelemetry | null>(null);
   const [commodities, setCommodities] = useState<CommodityFuture[]>([]);
   const [chuData, setChuData] = useState<ChuSeasonSummary | null>(null);
-  const [usdCadRate, setUsdCadRate] = useState<number>(1.40);
+  const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
   const [plantingDate, setPlantingDate] = useState<string>(`${new Date().getFullYear()}-05-01`);
 
   // Calculator states
   const [selectedCrop, setSelectedCrop] = useState<'corn' | 'soy' | 'wheat'>('corn');
-  const [selectedElevator, setSelectedElevator] = useState<OntarioElevatorPreset>(ONTARIO_ELEVATOR_PRESETS[0]);
+  const [basisByCrop, setBasisByCrop] = useState<Record<GrainCrop, number | null>>(() => ({
+    corn: loadSavedBasis('corn'),
+    soy: loadSavedBasis('soy'),
+    wheat: loadSavedBasis('wheat'),
+  }));
   const [fieldAcres, setFieldAcres] = useState<number>(100);
   const [fieldYield, setFieldYield] = useState<number>(195); // bu/acre
 
@@ -161,24 +166,23 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
   const cattleFuture = commodities.find((c) => c.symbol === 'LE=F');
   const hogFuture = commodities.find((c) => c.symbol === 'HE=F');
 
+  // No made-up fallbacks: the cash price needs live futures, a live exchange rate and the user's own basis
   const activeCbotPrice =
-    selectedCrop === 'corn'
-      ? (cornFuture?.price ?? 4.45)
-      : selectedCrop === 'soy'
-      ? (soyFuture?.price ?? 10.25)
-      : (wheatFuture?.price ?? 5.75);
-
-  const activeBasis =
-    selectedCrop === 'corn'
-      ? selectedElevator.cornBasisCad
-      : selectedCrop === 'soy'
-      ? selectedElevator.soybeanBasisCad
-      : selectedElevator.wheatBasisCad;
+    (selectedCrop === 'corn' ? cornFuture : selectedCrop === 'soy' ? soyFuture : wheatFuture)?.price ?? null;
+  const activeBasis = basisByCrop[selectedCrop];
+  const basisInputId = useId();
+  const setActiveBasis = (v: number | null) => {
+    saveBasis(selectedCrop, v);
+    setBasisByCrop((prev) => ({ ...prev, [selectedCrop]: v }));
+  };
 
   const buPerTonne = selectedCrop === 'corn' ? 39.368 : selectedCrop === 'soy' ? 36.744 : 36.744;
-  const cashPricing = calculateCashGrain(activeCbotPrice, activeBasis, usdCadRate, buPerTonne);
+  const cashPricing =
+    activeCbotPrice !== null && activeBasis !== null && usdCadRate !== null
+      ? calculateCashGrain(activeCbotPrice, activeBasis, usdCadRate, buPerTonne)
+      : null;
   const estimatedTotalBushels = fieldAcres * fieldYield;
-  const estimatedRevenueCad = Math.round(estimatedTotalBushels * cashPricing.cashCadPerBu);
+  const estimatedRevenueCad = cashPricing ? Math.round(estimatedTotalBushels * cashPricing.cashCadPerBu) : null;
 
   return (
     <aside className="w-80 sm:w-96 flex-shrink-0 flex flex-col bg-slate-950/95 border-l border-emerald-500/25 backdrop-blur-md overflow-hidden z-20 shadow-2xl">
@@ -398,7 +402,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
 
                     <div className="flex items-center justify-between text-slate-400 pt-1 text-[9px]">
                       <span>VPD: {soil.vpdKpa} kPa</span>
-                      <span>FAO-56 ET₀: {soil.et0Mm} mm/day</span>
+                      <span>FAO-56 ET₀: {soil.et0Mm ?? '—'} mm/day</span>
                     </div>
                   </div>
                 </div>
@@ -488,9 +492,9 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
           <div className="space-y-3">
             {/* Currency FX Benchmark */}
             <div className="flex items-center justify-between p-2 rounded bg-slate-900/80 border border-slate-800 text-[10px]">
-              <span className="text-slate-400">BANK OF CANADA FX BENCHMARK:</span>
+              <span className="text-slate-400">USD/CAD (YAHOO FINANCE):</span>
               <span className="font-bold text-emerald-400 font-mono">
-                1 USD = ${usdCadRate.toFixed(4)} CAD
+                {usdCadRate !== null ? `1 USD = $${usdCadRate.toFixed(4)} CAD` : 'unavailable'}
               </span>
             </div>
 
@@ -499,7 +503,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-white">
                   <Scale className="w-3.5 h-3.5 text-amber-400" />
-                  ONTARIO ELEVATOR CASH BIDS
+                  CASH PRICE CALCULATOR
                 </span>
                 <span className="text-[9px] text-amber-300 font-mono">CAD / BU & TONNE</span>
               </div>
@@ -532,46 +536,54 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                 </button>
               </div>
 
-              {/* Elevator Selection */}
+              {/* Basis: the user's own elevator's posted basis (no public feed has it) */}
               <div className="space-y-1">
-                <label className="text-[9px] text-slate-400 uppercase tracking-wider">Select Elevator Terminal:</label>
-                <select
-                  value={selectedElevator.name}
-                  onChange={(e) => {
-                    const found = ONTARIO_ELEVATOR_PRESETS.find((p) => p.name === e.target.value);
-                    if (found) setSelectedElevator(found);
-                  }}
-                  className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 font-mono focus:outline-none cursor-pointer"
-                >
-                  {ONTARIO_ELEVATOR_PRESETS.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name} ({p.location})
-                    </option>
-                  ))}
-                </select>
+                <label htmlFor={basisInputId} className="text-[9px] text-slate-400 uppercase tracking-wider">
+                  Your elevator's basis (CAD $/bu over CBOT):
+                </label>
+                <input
+                  id={basisInputId}
+                  type="number"
+                  step="0.05"
+                  placeholder="From your elevator's bid sheet"
+                  value={activeBasis ?? ''}
+                  onChange={(e) => setActiveBasis(e.target.value === '' ? null : Number(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 font-mono focus:outline-none"
+                />
+                <p className="text-[9px] text-slate-500">Basis differs by elevator, crop and delivery month. Saved in this browser.</p>
               </div>
 
               {/* Price Calculation Output */}
               <div className="p-2.5 rounded bg-slate-950/90 border border-emerald-500/30 space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] text-slate-400">CBOT Futures (USD):</span>
-                  <span className="font-bold text-white font-mono">${activeCbotPrice.toFixed(2)} / bu</span>
+                  <span className="font-bold text-white font-mono">
+                    {activeCbotPrice !== null ? `$${activeCbotPrice.toFixed(2)} / bu` : 'unavailable'}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-slate-400">Elevator Basis (CAD):</span>
-                  <span className="font-bold text-amber-300 font-mono">+${activeBasis.toFixed(2)} / bu</span>
+                  <span className="text-[10px] text-slate-400">Your Basis (CAD):</span>
+                  <span className="font-bold text-amber-300 font-mono">
+                    {activeBasis !== null ? `${activeBasis >= 0 ? '+' : '-'}$${Math.abs(activeBasis).toFixed(2)} / bu` : 'not entered'}
+                  </span>
                 </div>
                 <div className="border-t border-slate-800 pt-1.5 flex items-center justify-between">
                   <span className="text-xs font-bold text-emerald-400">EST. CASH PRICE:</span>
-                  <div className="text-right">
-                    <span className="text-base font-bold text-emerald-300 font-mono">
-                      ${cashPricing.cashCadPerBu.toFixed(2)}{' '}
-                      <span className="text-[10px] text-slate-400 font-normal">CAD/bu</span>
-                    </span>
-                    <div className="text-[9px] text-slate-400">
-                      ${cashPricing.cashCadPerTonne.toFixed(2)} CAD/tonne
+                  {cashPricing ? (
+                    <div className="text-right">
+                      <span className="text-base font-bold text-emerald-300 font-mono">
+                        ${cashPricing.cashCadPerBu.toFixed(2)}{' '}
+                        <span className="text-[10px] text-slate-400 font-normal">CAD/bu</span>
+                      </span>
+                      <div className="text-[9px] text-slate-400">
+                        ${cashPricing.cashCadPerTonne.toFixed(2)} CAD/tonne
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <span className="text-[10px] text-slate-400 text-right">
+                      {activeBasis === null ? 'Enter your basis' : 'Live prices unavailable'}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -579,7 +591,9 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               <div className="p-2 rounded bg-slate-950/70 border border-slate-800 space-y-1.5 text-[10px]">
                 <div className="flex items-center justify-between font-bold text-slate-300">
                   <span>Field Revenue Estimator</span>
-                  <span className="text-emerald-400 font-mono">${estimatedRevenueCad.toLocaleString()} CAD</span>
+                  <span className="text-emerald-400 font-mono">
+                    {estimatedRevenueCad !== null ? `$${estimatedRevenueCad.toLocaleString()} CAD` : '-'}
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[9px]">
                   <div>
@@ -826,7 +840,8 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
         {currentTab === 'hubs' && (
           <div className="space-y-2.5">
             <div className="text-[10px] text-slate-400 px-1">
-              Agricultural elevators, feed mills, livestock auction, and agronomy centers in North Perth:
+              Elevators, feed mills, livestock auction and agronomy in and around North Perth, from public business
+              listings. Call ahead to confirm hours and services.
             </div>
 
             {NORTH_PERTH_AGRI_HUBS.map((hub) => (
@@ -854,15 +869,9 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
 
                 <p className="text-[9px] text-slate-300 leading-relaxed">{hub.description}</p>
 
-                <div className="flex flex-wrap gap-1 pt-1 border-t border-slate-800/80">
-                  {hub.services.map((svc) => (
-                    <span
-                      key={svc}
-                      className="text-[8px] px-1.5 py-0.2 rounded bg-slate-950 text-slate-300 border border-slate-800 font-mono"
-                    >
-                      {svc}
-                    </span>
-                  ))}
+                <div className="pt-1 border-t border-slate-800/80 text-[9px] text-slate-400 font-mono">
+                  {hub.address}
+                  {hub.approximatePin && ' · pin approximate'}
                 </div>
               </div>
             ))}

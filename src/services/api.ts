@@ -240,36 +240,17 @@ export async function fetchLiveFlights(): Promise<FlightData[]> {
 }
 
 // 2. Fetch live hydrometric river gauges from Environment Canada / WaterOffice
+// Water levels only: no official flood stages are published for these gauges, so the site doesn't rate them.
+// Flood status comes from Maitland Conservation's own messages (MvcaNoticeBlock).
 interface StationConfig {
   id: string;
   name: string;
-  warningLevel: number;
-  criticalLevel: number;
-  elevatedLevel: number;
 }
 
 const MAITLAND_STATIONS: StationConfig[] = [
-  {
-    id: '02FE003',
-    name: 'Middle Maitland River near Listowel',
-    elevatedLevel: 7.2,
-    warningLevel: 7.8,
-    criticalLevel: 8.5,
-  },
-  {
-    id: '02FE011',
-    name: 'Maitland River near Harriston',
-    elevatedLevel: 2.5,
-    warningLevel: 2.8,
-    criticalLevel: 3.5,
-  },
-  {
-    id: '02FE013',
-    name: 'Middle Maitland River above Ethel',
-    elevatedLevel: 4.5,
-    warningLevel: 4.8,
-    criticalLevel: 5.5,
-  },
+  { id: '02FE003', name: 'Middle Maitland River near Listowel' },
+  { id: '02FE011', name: 'Maitland River near Harriston' },
+  { id: '02FE013', name: 'Middle Maitland River above Ethel' },
 ];
 
 async function fetchSingleStationGauge(station: StationConfig): Promise<RiverGaugeData | null> {
@@ -296,11 +277,6 @@ async function fetchSingleStationGauge(station: StationConfig): Promise<RiverGau
     const discharge = parseFloat(parts[6]) || 0;
     const prevWaterLevel = parseFloat(prevParts[2]);
 
-    let alert: RiverGaugeData['floodStageAlert'] = 'NORMAL';
-    if (waterLevel >= station.criticalLevel) alert = 'CRITICAL';
-    else if (waterLevel >= station.warningLevel) alert = 'WARNING';
-    else if (waterLevel >= station.elevatedLevel) alert = 'ELEVATED';
-
     let trend: RiverGaugeData['trend'] = 'STABLE';
     const diff = waterLevel - prevWaterLevel;
     if (diff > 0.05) trend = 'RISING';
@@ -312,7 +288,6 @@ async function fetchSingleStationGauge(station: StationConfig): Promise<RiverGau
       timestamp,
       waterLevelMeters: Math.round(waterLevel * 100) / 100,
       dischargeM3s: Math.round(discharge * 1000) / 1000,
-      floodStageAlert: alert,
       trend,
     };
   } catch {
@@ -902,21 +877,21 @@ export function getWeatherAlerts(weather: WeatherTelemetry | null, official: Wea
       alerts.push({
         id: 'squall-huron',
         type: 'WARNING' as const,
-        title: 'LAKE HURON SNOW SQUALL RISK: HIGH',
-        severity: 'CRITICAL' as const,
+        title: 'SNOW SQUALL CONDITIONS POSSIBLE',
+        severity: 'ELEVATED' as const,
         issuedTime: 'LOCAL ESTIMATE',
         source: 'LOCAL' as const,
-        description: `Direct northwest/west fetch off Lake Huron targeting the Highway 23 and Highway 86 corridors. Rapidly deteriorating visibility, localized whiteouts, and heavy squall banding expected across North Perth.`,
+        description: `Wind off Lake Huron (${weather.windDirectionDeg}° at ${weather.windSpeedKmh} km/h) with temperatures near freezing can bring lake-effect snow squalls and sudden low visibility. Environment Canada issues the official squall warnings.`,
       });
     } else if (isWindFromHuron && weather.windSpeedKmh >= 20 && weather.temperatureC <= 3) {
       alerts.push({
         id: 'squall-watch',
         type: 'WATCH' as const,
-        title: 'LAKE HURON SQUALL RISK',
-        severity: 'ELEVATED' as const,
+        title: 'LAKE-EFFECT SNOW POSSIBLE',
+        severity: 'INFO' as const,
         issuedTime: 'LOCAL ESTIMATE',
         source: 'LOCAL' as const,
-        description: `Atmospheric instabiity favorable for streamer bands crossing Huron County into Northern Perth (Listowel, Gowanstown, Atwood).`,
+        description: `Light wind off Lake Huron with temperatures near freezing can carry lake-effect snow bands inland. Environment Canada issues the official squall warnings.`,
       });
     }
 
@@ -927,9 +902,9 @@ export function getWeatherAlerts(weather: WeatherTelemetry | null, official: Wea
         type: 'WARNING' as const,
         title: `DAMAGING GUSTS // ${weather.windGustsKmh} KM/H`,
         severity: 'CRITICAL' as const,
-        issuedTime: 'NORTH PERTH OBS',
+        issuedTime: 'LOCAL READINGS',
         source: 'LOCAL' as const,
-        description: `Hazardous crosswinds on rural concessions (Line 86, Line 84). High-profile transport trucks on Hwy 23 advised to exercise extreme caution.`,
+        description: `Gusts this strong can push high-sided vehicles and trailers on open rural roads and damage loose roofing or equipment.`,
       });
     } else if (weather.windGustsKmh >= 45) {
       alerts.push({
@@ -937,9 +912,9 @@ export function getWeatherAlerts(weather: WeatherTelemetry | null, official: Wea
         type: 'ADVISORY' as const,
         title: `ELEVATED GUSTS (${weather.windGustsKmh} KM/H)`,
         severity: 'INFO' as const,
-        issuedTime: 'NORTH PERTH OBS',
+        issuedTime: 'LOCAL READINGS',
         source: 'LOCAL' as const,
-        description: `Brisk surface gusts across open Perth farmland. Minor agricultural drift risk.`,
+        description: `Gusty across open farmland; spray drift risk is high.`,
       });
     }
 
@@ -973,11 +948,11 @@ export function getWeatherAlerts(weather: WeatherTelemetry | null, official: Wea
       alerts.push({
         id: 'freeze-adv',
         type: 'SPECIAL_STATEMENT' as const,
-        title: 'SUB-ZERO ROAD SURFACE ADVISORY',
-        severity: 'ELEVATED' as const,
-        issuedTime: 'LOCAL ESTIMATE',
+        title: 'BELOW FREEZING',
+        severity: 'INFO' as const,
+        issuedTime: 'LOCAL READINGS',
         source: 'LOCAL' as const,
-        description: `Sub-zero temperatures (${weather.temperatureC}°C). Black ice formation risk on un-salted bridge decks (Wallace Ave, Maitland crossings).`,
+        description: `Air temperature ${weather.temperatureC}°C. Bridges, overpasses and untreated roads can be icy.`,
       });
     }
   }

@@ -70,6 +70,6 @@ export function calculateSquallTrajectory(
     windSpeedKmh,
     affectedCorridors: ['Hwy 23 (Listowel - Palmerston)', 'Hwy 86 (Listowel - Molesworth)', 'Perth Line 86 / Line 84'],
     streamerPolygon: [p1, p2, p3, p4],
-    summary: `${intensity.replace(/_/g, ' ')}: Lake Huron snow streamer propagating from shoreline across Highway 23 / 86 corridor at ${windSpeedKmh} km/h (Wind: ${windDirectionDeg}°). Rapid localized visibility drops expected.`,
+    summary: `Wind from ${windDirectionDeg}° at ${windSpeedKmh} km/h and ${temperatureC}°C favour lake-effect snow bands from Lake Huron. The shaded area is a rough sketch of where bands could reach, not a forecast or an Environment Canada warning.`,
   };
 }

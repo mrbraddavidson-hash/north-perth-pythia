@@ -190,17 +190,13 @@ export function App() {
   const criticalAlert = useMemo(() => {
     const ornge = flights.find((f) => f.callsign.includes('ORNGE') || f.callsign.includes('MEDEVAC'));
     if (ornge && ornge.distanceKmToListowel < 25) {
-      return `ORNGE MEDEVAC INBOUND // ${ornge.distanceKmToListowel}KM`;
-    }
-    const mainRiver = riverGauges.find((g) => g.stationId === '02FE003');
-    if (mainRiver && mainRiver.floodStageAlert !== 'NORMAL') {
-      return `MAITLAND RIVER ${mainRiver.floodStageAlert} // ${mainRiver.waterLevelMeters.toFixed(2)}M`;
+      return `ORNGE AIRCRAFT NEARBY // ${ornge.distanceKmToListowel}KM`;
     }
     if (weather && weather.windGustsKmh >= 60) {
       return `HIGH WIND GUSTS: ${weather.windGustsKmh} KM/H`;
     }
     return null;
-  }, [flights, riverGauges, weather]);
+  }, [flights, weather]);
 
   const handleApplyPreset = (preset: 'all' | 'weather' | 'rivers' | 'airspace') => {
     if (preset === 'all') {

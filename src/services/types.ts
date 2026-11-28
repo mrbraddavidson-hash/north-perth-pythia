@@ -22,7 +22,6 @@ export interface RiverGaugeData {
   timestamp: string;
   waterLevelMeters: number;
   dischargeM3s: number;
-  floodStageAlert: 'NORMAL' | 'ELEVATED' | 'WARNING' | 'CRITICAL';
   trend: 'RISING' | 'FALLING' | 'STABLE';
 }
 

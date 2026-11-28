@@ -17,7 +17,7 @@ export interface SoilTelemetry {
   soilMoisture1to3cm: number; // percentage %
   soilMoisture3to9cm: number; // percentage %
   vpdKpa: number;
-  et0Mm: number;
+  et0Mm: number | null;
 }
 
 export interface CommodityFuture {
@@ -109,12 +109,13 @@ export function calculateSprayWindow(tempC: number, rhPercent: number, windKmh: 
 export async function fetchLiveSoilTelemetry(): Promise<SoilTelemetry | null> {
   try {
     const url =
-      'https://api.open-meteo.com/v1/forecast?latitude=43.73&longitude=-80.95&current=soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,vapour_pressure_deficit&hourly=et0_fao_evapotranspiration&timezone=America%2FToronto';
+      'https://api.open-meteo.com/v1/forecast?latitude=43.73&longitude=-80.95&current=soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,soil_moisture_3_to_9cm,vapour_pressure_deficit&daily=et0_fao_evapotranspiration&forecast_days=1&timezone=America%2FToronto';
     const res = await fetch(url);
     if (!res.ok) return null;
     const data = await res.json();
     const c = data.current;
-    const et0 = data.hourly?.et0_fao_evapotranspiration ? data.hourly.et0_fao_evapotranspiration[0] : 0.25;
+    // Today's reference evapotranspiration total (mm/day)
+    const et0: number | null = data.daily?.et0_fao_evapotranspiration?.[0] ?? null;
 
     return {
       timestamp: c.time,
@@ -125,7 +126,7 @@ export async function fetchLiveSoilTelemetry(): Promise<SoilTelemetry | null> {
       soilMoisture1to3cm: Math.round(c.soil_moisture_1_to_3cm * 1000) / 10,
       soilMoisture3to9cm: Math.round(c.soil_moisture_3_to_9cm * 1000) / 10,
       vpdKpa: Math.round(c.vapour_pressure_deficit * 100) / 100,
-      et0Mm: Math.round(et0 * 100) / 100,
+      et0Mm: et0 === null ? null : Math.round(et0 * 100) / 100,
     };
   } catch (err) {
     console.warn('Soil telemetry unavailable:', err);
@@ -337,7 +338,7 @@ export async function fetchLiveChuData(plantingDateStr?: string): Promise<ChuSea
       percentMaturity,
       cropPhase,
       phaseDescription,
-      projectedMaturityDate: roundedChu >= benchmark ? 'REACHED' : 'Est. Late Sept / Early Oct',
+      projectedMaturityDate: roundedChu >= benchmark ? 'REACHED' : `${benchmark - roundedChu} CHU to go`,
       forecast7DayChu: Math.round(forecastChu),
       dailyHistory: records.slice(-14), // Last 14 days for sparkline/display
     };
@@ -347,58 +348,43 @@ export async function fetchLiveChuData(plantingDateStr?: string): Promise<ChuSea
   }
 }
 
-// 6. Live USD/CAD Currency Exchange Rate & Ontario Grain Basis
-export async function fetchLiveUsdCadRate(): Promise<number> {
+// 6. Live USD/CAD exchange rate (Yahoo Finance via /api/commodities); null when unavailable
+export async function fetchLiveUsdCadRate(): Promise<number | null> {
   try {
     const url = `/api/commodities/v8/finance/chart/CAD=X?interval=1d&range=1d`;
     const res = await fetch(url);
-    if (!res.ok) return 1.40;
+    if (!res.ok) return null;
     const json = await res.json();
     const rate = json?.chart?.result?.[0]?.meta?.regularMarketPrice;
-    return typeof rate === 'number' && rate > 0 ? Math.round(rate * 10000) / 10000 : 1.40;
+    return typeof rate === 'number' && rate > 0 ? Math.round(rate * 10000) / 10000 : null;
   } catch {
-    return 1.40;
+    return null;
   }
 }
 
-export interface OntarioElevatorPreset {
-  name: string;
-  location: string;
-  cornBasisCad: number;
-  soybeanBasisCad: number;
-  wheatBasisCad: number;
+// Elevator basis is entered by the user from their own elevator's posted bids (it differs by elevator, crop and
+// delivery month, and no public feed provides it). Saved per crop in this browser.
+export type GrainCrop = 'corn' | 'soy' | 'wheat';
+const BASIS_KEY = (crop: GrainCrop) => `np-basis-${crop}`;
+
+export function loadSavedBasis(crop: GrainCrop): number | null {
+  try {
+    const v = localStorage.getItem(BASIS_KEY(crop));
+    const n = v === null || v === '' ? NaN : Number(v);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
 }
 
-export const ONTARIO_ELEVATOR_PRESETS: OntarioElevatorPreset[] = [
-  {
-    name: 'Parrish & Heimbecker (P&H)',
-    location: 'Listowel, ON',
-    cornBasisCad: 1.25,
-    soybeanBasisCad: 2.85,
-    wheatBasisCad: 1.10,
-  },
-  {
-    name: 'Hensall Co-op',
-    location: 'Hensall / Palmerston, ON',
-    cornBasisCad: 1.20,
-    soybeanBasisCad: 2.90,
-    wheatBasisCad: 1.05,
-  },
-  {
-    name: 'Snobelen Farms',
-    location: 'Lucknow / Blyth, ON',
-    cornBasisCad: 1.30,
-    soybeanBasisCad: 2.80,
-    wheatBasisCad: 1.15,
-  },
-  {
-    name: 'Southwestern Ontario Average',
-    location: 'Perth & Huron Counties',
-    cornBasisCad: 1.25,
-    soybeanBasisCad: 2.85,
-    wheatBasisCad: 1.10,
-  },
-];
+export function saveBasis(crop: GrainCrop, basis: number | null) {
+  try {
+    if (basis === null) localStorage.removeItem(BASIS_KEY(crop));
+    else localStorage.setItem(BASIS_KEY(crop), String(basis));
+  } catch {
+    // storage unavailable: the value just isn't remembered
+  }
+}
 
 export function calculateCashGrain(
   cbotPriceUsd: number,
@@ -473,82 +459,81 @@ export interface AgriHubLocation {
   name: string;
   category: 'ELEVATOR' | 'FEED_MILL' | 'LIVESTOCK_AUCTION' | 'AG_FERTILIZER';
   town: string;
+  address: string; // from public business listings; call ahead to confirm
   lat: number;
   lng: number;
+  approximatePin: boolean; // true when the pin is placed on the road, not the exact property
   description: string;
-  services: string[];
 }
 
+// Businesses confirmed from public listings (Nov 2026). Pins come from OpenStreetMap address lookups; where only
+// the road could be matched, the pin is marked approximate. Hours and services change: check with the business.
 export const NORTH_PERTH_AGRI_HUBS: AgriHubLocation[] = [
   {
-    id: 'ph-listowel',
-    name: 'Parrish & Heimbecker (P&H) Listowel',
-    category: 'ELEVATOR',
-    town: 'Listowel',
-    lat: 43.7371,
-    lng: -80.9575,
-    description: 'Major grain handling terminal & commercial drying facility on Line 86.',
-    services: ['Corn / Soy / Wheat Receiving', 'Grain Drying', 'Commercial Storage', 'Truck Scale'],
-  },
-  {
-    id: 'hensall-palmerston',
-    name: 'Hensall Co-op (Palmerston Terminal)',
-    category: 'ELEVATOR',
-    town: 'Palmerston',
-    lat: 43.8340,
-    lng: -80.8492,
-    description: 'Regional cooperative receiving facility for IP soybeans, food-grade grain & commodities.',
-    services: ['IP Soybean Receiving', 'Cash Grain Contracts', 'Crop Protection', 'Seed Sales'],
-  },
-  {
-    id: 'snobelen-blyth',
-    name: 'Snobelen Farms Ltd.',
-    category: 'ELEVATOR',
-    town: 'Blyth / Palmerston',
-    lat: 43.7285,
-    lng: -81.3855,
-    description: 'Independent grain merchandising, seed processing, and export terminal.',
-    services: ['Elevator Grain Bids', 'Pedigreed Seed', 'Custom Agronomy', 'Grain Trucking'],
-  },
-  {
     id: 'listowel-livestock',
-    name: 'Listowel Livestock Auction',
+    name: 'Listowel Livestock Ltd.',
     category: 'LIVESTOCK_AUCTION',
     town: 'Listowel',
-    lat: 43.7245,
-    lng: -80.9632,
-    description: 'Weekly dairy cattle, beef stocker, calf, and replacement heifer live auction on Line 86.',
-    services: ['Dairy Replacement Sales', 'Feeder Cattle Auctions', 'Livestock Scales', 'Veterinary Inspection'],
+    address: '583 Line 87, Listowel',
+    lat: 43.7303,
+    lng: -80.8817,
+    approximatePin: true,
+    description: 'Livestock auction barn. Ontario Beef lists sales on Tuesdays at 1:00 p.m.',
+  },
+  {
+    id: 'hensall-line88',
+    name: "Hensall Co-op (Boyd's Elevators)",
+    category: 'ELEVATOR',
+    town: 'North Perth',
+    address: '6663 Line 88, North Perth',
+    lat: 43.7612,
+    lng: -80.8889,
+    approximatePin: true,
+    description: 'Hensall District Co-operative grain location.',
+  },
+  {
+    id: 'new-life-mills-listowel',
+    name: 'New Life Mills',
+    category: 'FEED_MILL',
+    town: 'Listowel',
+    address: '6065 Line 84, Listowel',
+    lat: 43.7408,
+    lng: -81.0269,
+    approximatePin: true,
+    description: 'Livestock feed mill.',
+  },
+  {
+    id: 'fs-partners-monkton',
+    name: 'FS Partners (Monkton)',
+    category: 'AG_FERTILIZER',
+    town: 'Monkton',
+    address: '190 Mill Street, Monkton',
+    lat: 43.5905,
+    lng: -81.0806,
+    approximatePin: false,
+    description: 'GROWMARK agronomy retailer: crop inputs and agronomy services.',
   },
   {
     id: 'wallenstein-feed',
-    name: 'Wallenstein Feed & Supply Ltd.',
+    name: 'Wallenstein Feed & Supply',
     category: 'FEED_MILL',
     town: 'Wallenstein',
-    lat: 43.5855,
-    lng: -80.6420,
-    description: 'Largest commercial livestock feed manufacturer in Southwestern Ontario (Dairy, Swine, Poultry).',
-    services: ['Custom Dairy Rations', 'Bulk Pellet Delivery', 'Nutritional Agronomy', 'Poultry Feeds'],
+    address: '7307 Wellington Road 86, Wallenstein',
+    lat: 43.5999,
+    lng: -80.6349,
+    approximatePin: true,
+    description: 'Livestock feed manufacturer. Phone 519-669-5143.',
   },
   {
-    id: 'masterfeeds-listowel',
-    name: 'Masterfeeds Listowel Depot',
-    category: 'FEED_MILL',
-    town: 'Listowel',
-    lat: 43.7310,
-    lng: -80.9490,
-    description: 'Agricultural feed manufacturing and mineral supplementation distribution.',
-    services: ['Swine Premixes', 'Dairy Minerals', 'Pasture Supplements', 'Bulk Delivery'],
-  },
-  {
-    id: 'fs-partners-atwood',
-    name: 'FS PARTNERS (Atwood Agronomy Branch)',
-    category: 'AG_FERTILIZER',
-    town: 'Atwood',
-    lat: 43.6880,
-    lng: -81.0180,
-    description: 'Bulk dry & liquid fertilizer blending, custom chemical application, and soil sampling.',
-    services: ['Bulk Fertilizer Blending', 'Custom Spraying & Spreading', 'Soil Grid Sampling', 'Seed Distribution'],
+    id: 'snobelen-lucknow',
+    name: 'Snobelen Farms (Lucknow)',
+    category: 'ELEVATOR',
+    town: 'Lucknow',
+    address: '323 Havelock Street, Lucknow',
+    lat: 43.9556,
+    lng: -81.5155,
+    approximatePin: false,
+    description: 'Grain buyer and seed company, head office in Lucknow. Phone 519-528-2092.',
   },
 ];
 
