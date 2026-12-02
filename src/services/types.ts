@@ -31,6 +31,8 @@ export interface DailyForecast {
   conditionLabel: string;
   tempMaxC: number;
   tempMinC: number;
+  /** Highest hourly chance of precipitation that day, % */
+  precipProbMax: number | null;
 }
 
 export interface HourlyForecastItem {
@@ -38,18 +40,21 @@ export interface HourlyForecastItem {
   tempC: number;
   precipProb: number;
   weatherCode: number;
+  isDay: boolean;
 }
 
 export interface WeatherTelemetry {
   temperatureC: number;
   apparentTempC: number;
+  dewPointC: number | null;
+  isDay: boolean;
   humidityPercent: number;
   windSpeedKmh: number;
   windDirectionDeg: number;
   windGustsKmh: number;
   weatherCode: number;
   conditionLabel: string;
-  barometricPressureHpa: number;
+  barometricPressureHpa: number; // sea-level pressure, as weather reports quote it
   cloudCoverPercent: number;
   dailyForecast?: DailyForecast[];
   hourlyForecast?: HourlyForecastItem[];

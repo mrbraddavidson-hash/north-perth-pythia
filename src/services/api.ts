@@ -325,7 +325,7 @@ export async function fetchWeatherTelemetry(): Promise<WeatherTelemetry | null> 
 
   try {
     const url =
-      'https://api.open-meteo.com/v1/forecast?latitude=43.73&longitude=-80.95&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,cloud_cover&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=America%2FToronto&forecast_days=3';
+      'https://api.open-meteo.com/v1/forecast?latitude=43.73&longitude=-80.95&current=temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,is_day,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=America%2FToronto&forecast_days=3';
     const res = await fetch(url);
     if (!res.ok) throw new Error('Weather API error');
     const data = await res.json();
@@ -341,6 +341,7 @@ export async function fetchWeatherTelemetry(): Promise<WeatherTelemetry | null> 
           conditionLabel: getWeatherConditionLabel(data.daily.weather_code[idx] ?? 0),
           tempMaxC: Math.round(data.daily.temperature_2m_max[idx] * 10) / 10,
           tempMinC: Math.round(data.daily.temperature_2m_min[idx] * 10) / 10,
+          precipProbMax: data.daily.precipitation_probability_max?.[idx] ?? null,
         });
       });
     }
@@ -360,6 +361,7 @@ export async function fetchWeatherTelemetry(): Promise<WeatherTelemetry | null> 
           tempC: Math.round(data.hourly.temperature_2m[i] * 10) / 10,
           precipProb: data.hourly.precipitation_probability ? data.hourly.precipitation_probability[i] ?? 0 : 0,
           weatherCode: data.hourly.weather_code ? data.hourly.weather_code[i] ?? 0 : 0,
+          isDay: data.hourly.is_day ? data.hourly.is_day[i] === 1 : true,
         });
       }
     }
@@ -367,14 +369,16 @@ export async function fetchWeatherTelemetry(): Promise<WeatherTelemetry | null> 
     const result: WeatherTelemetry = {
       temperatureC: Math.round(curr.temperature_2m * 10) / 10,
       apparentTempC: Math.round(curr.apparent_temperature * 10) / 10,
+      dewPointC: typeof curr.dew_point_2m === 'number' ? Math.round(curr.dew_point_2m * 10) / 10 : null,
+      isDay: curr.is_day !== 0,
       humidityPercent: Math.round(curr.relative_humidity_2m),
       windSpeedKmh: Math.round(curr.wind_speed_10m),
       windDirectionDeg: Math.round(curr.wind_direction_10m),
       windGustsKmh: Math.round(curr.wind_gusts_10m),
       weatherCode: curr.weather_code,
       conditionLabel: getWeatherConditionLabel(curr.weather_code),
-      barometricPressureHpa: Math.round(curr.surface_pressure),
-      cloudCoverPercent: curr.cloud_cover ?? 45,
+      barometricPressureHpa: Math.round(curr.pressure_msl),
+      cloudCoverPercent: Math.round(curr.cloud_cover ?? 0),
       dailyForecast,
       hourlyForecast,
       updatedAt: new Date().toISOString(),
@@ -387,18 +391,39 @@ export async function fetchWeatherTelemetry(): Promise<WeatherTelemetry | null> 
   }
 }
 
-function getWeatherConditionLabel(code: number): string {
-  if (code === 0) return 'Clear Skies';
-  if (code === 1 || code === 2) return 'Mainly Clear / Passing Clouds';
-  if (code === 3) return 'Overcast';
-  if (code >= 45 && code <= 48) return 'Dense Fog / Mist';
-  if (code >= 51 && code <= 55) return 'Light Drizzle';
-  if (code >= 61 && code <= 65) return 'Rain Showers';
-  if (code >= 71 && code <= 77) return 'Snow Flurries / Squalls';
-  if (code >= 80 && code <= 82) return 'Heavy Rain';
-  if (code >= 85 && code <= 86) return 'Lake Effect Snow Squall';
-  if (code >= 95) return 'Severe Thunderstorm Alert';
-  return 'Stable Atmosphere';
+// WMO weather codes as Open-Meteo uses them (model forecast wording, not alerts)
+export function getWeatherConditionLabel(code: number): string {
+  const labels: Record<number, string> = {
+    0: 'Clear',
+    1: 'Mainly clear',
+    2: 'Partly cloudy',
+    3: 'Overcast',
+    45: 'Fog',
+    48: 'Freezing fog',
+    51: 'Light drizzle',
+    53: 'Drizzle',
+    55: 'Heavy drizzle',
+    56: 'Freezing drizzle',
+    57: 'Freezing drizzle',
+    61: 'Light rain',
+    63: 'Rain',
+    65: 'Heavy rain',
+    66: 'Freezing rain',
+    67: 'Freezing rain',
+    71: 'Light snow',
+    73: 'Snow',
+    75: 'Heavy snow',
+    77: 'Snow grains',
+    80: 'Rain showers',
+    81: 'Rain showers',
+    82: 'Heavy rain showers',
+    85: 'Snow showers',
+    86: 'Heavy snow showers',
+    95: 'Thunderstorms',
+    96: 'Thunderstorms with hail',
+    99: 'Thunderstorms with hail',
+  };
+  return labels[code] ?? 'Unknown';
 }
 
 // The site's 511 key lives server-side (ONTARIO_511_KEY env var on the Pages proxy).
