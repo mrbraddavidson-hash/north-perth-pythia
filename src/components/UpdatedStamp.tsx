@@ -1,16 +1,10 @@
 import React from 'react';
+import { formatUpdated } from '../services/time';
 
-// "Updated 9:41 a.m." (with the date when it isn't today), in Toronto time. `at` is when the data was last
-// loaded or, where the source says, when it was issued. Renders nothing until there is a time.
-export function formatUpdated(at: Date | string): string {
-  const d = typeof at === 'string' ? new Date(at) : at;
-  if (Number.isNaN(d.getTime())) return '';
-  const tz = { timeZone: 'America/Toronto' } as const;
-  const day = (x: Date) => x.toLocaleDateString('en-CA', tz);
-  const time = d.toLocaleTimeString('en-CA', { ...tz, hour: 'numeric', minute: '2-digit' });
-  return day(d) === day(new Date()) ? time : `${d.toLocaleDateString('en-CA', { ...tz, month: 'short', day: 'numeric' })}, ${time}`;
-}
+export { formatUpdated };
 
+// "Updated Dec 2, 9:41 a.m." in Toronto time. `at` is when the data was last loaded or, where the source
+// says, when it was issued. Renders nothing until there is a time.
 export const UpdatedStamp: React.FC<{ at: Date | string | null | undefined; label?: string; className?: string }> = ({
   at,
   label = 'Updated',

@@ -1,3 +1,4 @@
+import { formatUpdated } from './time';
 // MTO 511 traffic cameras within 75 km of Listowel (snapshot of the 511on.ca camera list, Nov 2026).
 // Snapshot images are public and need no API key; only the camera *list* does. This catalog keeps the
 // Road Cams layer working without a key. If ONTARIO_511_KEY is set on the Pages proxy, the live list is used instead.
@@ -717,8 +718,7 @@ function describeAge(lastModified: string | null): string {
   const taken = new Date(lastModified);
   if (Number.isNaN(taken.getTime())) return 'LIVE MTO SNAPSHOT';
   const mins = Math.max(0, Math.round((Date.now() - taken.getTime()) / 60000));
-  const clock = taken.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return `Taken ${clock} (${mins === 0 ? 'just now' : `${mins} min ago`})`;
+  return `Taken ${formatUpdated(taken)} (${mins === 0 ? 'just now' : `${mins} min ago`})`;
 }
 
 // Wires up a rendered camera popup: angle switching, 30s auto-refresh and image-age label.

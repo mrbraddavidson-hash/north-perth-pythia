@@ -114,6 +114,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
   const [commodities, setCommodities] = useState<CommodityFuture[]>([]);
   const [chuData, setChuData] = useState<ChuSeasonSummary | null>(null);
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+  const [fxTime, setFxTime] = useState<string | null>(null);
   const [plantingDate, setPlantingDate] = useState<string>(`${new Date().getFullYear()}-05-01`);
 
   // Calculator states
@@ -156,7 +157,8 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
           ok.chu = now;
         }
         if (fxRes.status === 'fulfilled' && fxRes.value) {
-          setUsdCadRate(fxRes.value);
+          setUsdCadRate(fxRes.value.rate);
+          setFxTime(fxRes.value.marketTime);
           ok.fx = now;
         }
         setAgriUpdated((prev) => ({ ...prev, ...ok }));
@@ -197,8 +199,8 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
   const hogFuture = commodities.find((c) => c.symbol === 'HE=F');
 
   // No made-up fallbacks: the cash price needs live futures, a live exchange rate and the user's own basis
-  const activeCbotPrice =
-    (selectedCrop === 'corn' ? cornFuture : selectedCrop === 'soy' ? soyFuture : wheatFuture)?.price ?? null;
+  const activeFuture = selectedCrop === 'corn' ? cornFuture : selectedCrop === 'soy' ? soyFuture : wheatFuture;
+  const activeCbotPrice = activeFuture?.price ?? null;
   const activeBasis = basisByCrop[selectedCrop];
   const basisInputId = useId();
   const setActiveBasis = (v: number | null) => {
@@ -546,7 +548,11 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               <span className="text-slate-400">USD/CAD (YAHOO FINANCE):</span>
               <span className="font-bold text-emerald-400 font-mono">
                 {usdCadRate !== null ? `1 USD = $${usdCadRate.toFixed(4)} CAD` : 'unavailable'}
-                {agriUpdated.fx && <span className="block text-[9px] text-slate-500 font-normal text-right">Updated {formatUpdated(agriUpdated.fx)}</span>}
+                {(fxTime ?? agriUpdated.fx) && (
+                  <span className="block text-[9px] text-slate-500 font-normal text-right">
+                    {fxTime ? `Rate as of ${formatUpdated(fxTime)}` : `Updated ${formatUpdated(agriUpdated.fx!)}`}
+                  </span>
+                )}
               </span>
             </div>
 
@@ -668,7 +674,11 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                   </div>
                 </div>
               </div>
-              <UpdatedStamp at={agriUpdated.markets} label="Prices updated" />
+              <UpdatedStamp
+                at={activeFuture?.marketTime}
+                label={`CBOT ${activeFuture?.contract ? `${activeFuture.contract} ` : ''}price as of`}
+              />
+              <p className="text-[9px] text-slate-500">Futures quotes are delayed about 10 minutes. Checked {agriUpdated.markets ? formatUpdated(agriUpdated.markets) : '—'}</p>
             </div>
 
             {/* Live CBOT / CME Commodity Futures */}
@@ -678,7 +688,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                   <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
                   CBOT / CME AGRICULTURAL FUTURES
                 </span>
-                <span className="text-[9px] text-slate-400">LIVE TICKER</span>
+                <span className="text-[9px] text-slate-400">DELAYED ~10 MIN</span>
               </div>
 
               <div className="space-y-1.5">
@@ -690,7 +700,10 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                     >
                       <div>
                         <div className="text-white font-bold">{c.name}</div>
-                        <div className="text-[9px] text-slate-400">{c.exchange}</div>
+                        <div className="text-[9px] text-slate-400">
+                          {c.exchange}
+                          {c.contract && ` · ${c.contract} contract`}
+                        </div>
                       </div>
                       <div className="text-right">
                         <div className="font-bold text-slate-200 font-mono">
@@ -704,6 +717,9 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                           {c.changePercent >= 0 ? '+' : ''}
                           {c.changePercent.toFixed(2)}%
                         </div>
+                        {c.marketTime && (
+                          <div className="text-[8px] text-slate-500 font-mono">as of {formatUpdated(c.marketTime)}</div>
+                        )}
                       </div>
                     </div>
                   ))
@@ -713,7 +729,10 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                   </div>
                 )}
               </div>
-              <UpdatedStamp at={agriUpdated.markets} />
+              <p className="text-[9px] text-slate-500">
+                Futures quotes are delayed about 10 minutes. % change is since the previous day's settle.
+              </p>
+              <UpdatedStamp at={agriUpdated.markets} label="Checked" />
             </div>
           </div>
         )}

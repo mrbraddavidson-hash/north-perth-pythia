@@ -29,6 +29,8 @@ export interface CommodityFuture {
   changePercent: number;
   changeValue: number;
   exchange: string;
+  /** When this price traded (Yahoo regularMarketTime), ISO. Futures quotes are delayed about 10 minutes. */
+  marketTime: string | null;
 }
 
 // 1. Calculate agronomic Delta-T and Spray Window based on temperature, humidity, and wind
@@ -162,12 +164,15 @@ export async function fetchLiveCommodities(): Promise<CommodityFuture[]> {
         return {
           symbol: c.symbol,
           name: c.name,
-          contract: meta.shortName || c.name,
+          // "Corn Futures,Mar-2027" -> "Mar 2027" (the front-month contract Yahoo quotes)
+          // Yahoo sometimes truncates the year ("…,Mar-2"); then show the month only rather than guess the year
+          contract: (/,\s*([A-Za-z]{3})-(\d{4})?/.exec(meta.shortName || '') ?? []).slice(1).filter(Boolean).join(' '),
           unit: c.unit,
           price: normalizedPrice,
           changePercent: Math.round(changePct * 100) / 100,
           changeValue: changeVal,
           exchange: meta.exchangeName || 'CBOT',
+          marketTime: typeof meta.regularMarketTime === 'number' ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
         };
       } catch {
         return null;
@@ -349,14 +354,23 @@ export async function fetchLiveChuData(plantingDateStr?: string): Promise<ChuSea
 }
 
 // 6. Live USD/CAD exchange rate (Yahoo Finance via /api/commodities); null when unavailable
-export async function fetchLiveUsdCadRate(): Promise<number | null> {
+export interface FxRate {
+  rate: number;
+  /** When the rate was quoted, ISO */
+  marketTime: string | null;
+}
+
+export async function fetchLiveUsdCadRate(): Promise<FxRate | null> {
   try {
     const url = `/api/commodities/v8/finance/chart/CAD=X?interval=1d&range=1d`;
     const res = await fetch(url);
     if (!res.ok) return null;
     const json = await res.json();
-    const rate = json?.chart?.result?.[0]?.meta?.regularMarketPrice;
-    return typeof rate === 'number' && rate > 0 ? Math.round(rate * 10000) / 10000 : null;
+    const meta = json?.chart?.result?.[0]?.meta;
+    const rate = meta?.regularMarketPrice;
+    if (typeof rate !== 'number' || rate <= 0) return null;
+    const t = meta.regularMarketTime;
+    return { rate: Math.round(rate * 10000) / 10000, marketTime: typeof t === 'number' ? new Date(t * 1000).toISOString() : null };
   } catch {
     return null;
   }

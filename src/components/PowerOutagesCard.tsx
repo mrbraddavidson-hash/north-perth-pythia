@@ -2,12 +2,11 @@ import React from 'react';
 import { Zap, ExternalLink, MapPin } from 'lucide-react';
 import { fetchHydroOutages, HYDRO_ONE_OUTAGE_MAP_URL } from '../services/api';
 import { usePolled } from '../hooks/usePolled';
-import { UpdatedStamp } from './UpdatedStamp';
+import { UpdatedStamp, formatUpdated } from './UpdatedStamp';
 
 const REFRESH_MS = 5 * 60 * 1000;
 
-const time = (iso: string) =>
-  new Date(iso).toLocaleString('en-CA', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto' });
+const time = (iso: string) => formatUpdated(iso);
 
 // Current Hydro One outages in and around North Perth.
 export const PowerOutagesCard: React.FC<{ onFlyToCoord?: (coords: [number, number], zoom?: number) => void }> = ({

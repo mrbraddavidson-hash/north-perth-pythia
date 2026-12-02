@@ -36,7 +36,7 @@ import {
 } from '../services/agri';
 import { WeatherTelemetry } from '../services/types';
 import { BurnStatusCard } from './BurnStatusCard';
-import { UpdatedStamp } from './UpdatedStamp';
+import { UpdatedStamp, formatUpdated } from './UpdatedStamp';
 import { usePolled } from '../hooks/usePolled';
 
 interface AgriFuelModalProps {
@@ -59,6 +59,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
   const [commodities, setCommodities] = useState<CommodityFuture[]>([]);
   const [chuData, setChuData] = useState<ChuSeasonSummary | null>(null);
   const [usdCadRate, setUsdCadRate] = useState<number | null>(null);
+  const [fxTime, setFxTime] = useState<string | null>(null);
   const [plantingDate, setPlantingDate] = useState<string>(`${new Date().getFullYear()}-05-01`);
   const [selectedCrop, setSelectedCrop] = useState<'corn' | 'soy' | 'wheat'>('corn');
   // The user's own elevator basis (no public feed has it), remembered per crop in this browser
@@ -98,7 +99,10 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
         ok.chu = now;
       }
       setLoadedAt((prev) => ({ ...prev, ...ok }));
-      if (fxRes.status === 'fulfilled' && fxRes.value) setUsdCadRate(fxRes.value);
+      if (fxRes.status === 'fulfilled' && fxRes.value) {
+        setUsdCadRate(fxRes.value.rate);
+        setFxTime(fxRes.value.marketTime);
+      }
       setLoading(false);
     });
 
@@ -561,6 +565,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                   <span className="font-tactical font-bold text-emerald-400 text-sm">
                     {usdCadRate !== null ? `1 USD = $${usdCadRate.toFixed(4)} CAD` : 'Unavailable'}
                   </span>
+                  {fxTime && <span className="text-[9px] text-slate-500 block">Rate as of {formatUpdated(fxTime)}</span>}
                 </div>
                 <span className="text-[10px] text-slate-500">Yahoo Finance</span>
               </div>
@@ -773,7 +778,11 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
           ) : (
             <UpdatedStamp
               className="mt-3"
-              label={activeTab === 'basis' ? 'Prices updated' : 'Updated'}
+              label={
+                activeTab === 'basis'
+                  ? `CBOT ${currentCommodity?.contract ? `${currentCommodity.contract} ` : ''}price (delayed ~10 min) as of`
+                  : 'Updated'
+              }
               at={
                 activeTab === 'spray'
                   ? weather?.updatedAt
@@ -781,7 +790,7 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                     ? loadedAt.soil
                     : activeTab === 'chu'
                       ? loadedAt.chu
-                      : loadedAt.markets
+                      : currentCommodity?.marketTime
               }
             />
           )}

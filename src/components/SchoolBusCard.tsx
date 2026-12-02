@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Bus, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { fetchSchoolBusStatus } from '../services/api';
 import { SchoolBusAlert, SchoolBusStatus } from '../services/types';
+import { formatUpdated } from '../services/time';
 
 const REFRESH_MS = 5 * 60 * 1000;
 const HPSTS_ALERTS_URL = 'https://hpsts.mybusplanner.ca/Alerts';
@@ -156,7 +157,7 @@ export const SchoolBusCard: React.FC = () => {
 
       {status && (
         <p className="text-[9px] text-slate-500">
-          Updated {status.fetchedAt.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto' })}
+          Updated {formatUpdated(status.fetchedAt)}
           {failed && ' · refresh failed, showing last list'}
         </p>
       )}

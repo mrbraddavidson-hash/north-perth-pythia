@@ -1,3 +1,4 @@
+import { formatUpdated } from './time';
 import {
   FlightData,
   RiverGaugeData,
@@ -605,10 +606,7 @@ export async function fetchLive511Incidents(apiKey?: string): Promise<LiveIncide
                 isFullClosure: Boolean(e.IsFullClosure),
                 severity: e.Severity || 'Active',
                 lastUpdated: e.LastUpdated
-                  ? new Date(e.LastUpdated * 1000).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })
+                  ? `Updated ${formatUpdated(e.LastUpdated * 1000)}`
                   : 'Live',
                 distanceKmToListowel: getIncidentDistanceFromListowel(lat, lon),
               };
@@ -730,7 +728,7 @@ export async function fetchEcccAlerts(): Promise<WeatherAlert[] | null> {
           severity: type === 'WARNING' ? 'CRITICAL' : type === 'SPECIAL_STATEMENT' ? 'INFO' : 'ELEVATED',
           issuedTime: Number.isNaN(issued)
             ? 'ENVIRONMENT CANADA'
-            : `ECCC ${new Date(issued).toLocaleString('en-CA', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto' })}`,
+            : `ECCC ${formatUpdated(issued)}`,
           source: 'ECCC',
           description: String(p.alert_text_en ?? '').trim(),
           link: ECCC_LOCATION_URL,

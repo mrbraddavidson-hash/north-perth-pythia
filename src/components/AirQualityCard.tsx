@@ -2,7 +2,7 @@ import React from 'react';
 import { Wind, ExternalLink } from 'lucide-react';
 import { fetchAirQuality } from '../services/api';
 import { usePolled } from '../hooks/usePolled';
-import { UpdatedStamp } from './UpdatedStamp';
+import { UpdatedStamp, formatUpdated } from './UpdatedStamp';
 
 const REFRESH_MS = 30 * 60 * 1000;
 const AQHI_INFO_URL = 'https://weather.gc.ca/airquality/pages/onaq-030_e.html'; // Kitchener
@@ -65,7 +65,7 @@ export const AirQualityCard: React.FC = () => {
           <p className="text-[9px] text-slate-500">
             {report.current !== null ? 'Observed' : 'Forecast'} at {report.location}, nearest AQHI station (~50 km)
             {report.observedAt &&
-              ` · ${new Date(report.observedAt).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto' })}`}
+              ` · ${formatUpdated(report.observedAt)}`}
           </p>
           <UpdatedStamp at={updatedAt} />
         </>
