@@ -38,6 +38,10 @@ import { SchoolBusCard } from './SchoolBusCard';
 import { BurnStatusCard } from './BurnStatusCard';
 import { PowerOutagesCard } from './PowerOutagesCard';
 import { AirQualityCard } from './AirQualityCard';
+import { RainfallCard } from './RainfallCard';
+import { SprayPlannerCard } from './SprayPlannerCard';
+import { CropNewsCard } from './CropNewsCard';
+import { ColdStressCard } from './ColdStressCard';
 import { MvcaNoticeBlock } from './MvcaNoticeBlock';
 import { MunicipalNoticesCard } from './MunicipalNoticesCard';
 import { fetchEcccAlerts, getWeatherAlerts } from '../services/api';
@@ -311,7 +315,13 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               </div>
             </div>
 
-            {/* 2. Dairy & Livestock Heat Stress (THI) */}
+            {/* 1b. Spray windows over the next 48 h */}
+            <SprayPlannerCard />
+
+            {/* 2. Livestock: heat stress (THI) in warm weather, cold stress below 15 °C */}
+            {temp! < 15 ? (
+              <ColdStressCard tempC={temp!} windKmh={wind!} />
+            ) : (
             <div className="p-3 rounded bg-slate-900/90 border border-blue-500/40 shadow-sm space-y-2">
               <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-white">
@@ -342,6 +352,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             </>
             ) : (
@@ -413,6 +424,9 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               )}
             </div>
 
+            {/* 3b. Rain totals: last 7 / 30 days and the coming week */}
+            <RainfallCard />
+
             {/* 4. Ontario Crop Heat Units (CHU) */}
             <div className="p-3 rounded bg-slate-900/90 border border-emerald-500/40 shadow-sm space-y-2">
               <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
@@ -482,6 +496,8 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
 
             {/* 6. Open-air fire ban status (North Perth notices) */}
             <BurnStatusCard />
+            {/* 7. Ontario Field Crop News */}
+            <CropNewsCard />
           </div>
         )}
 

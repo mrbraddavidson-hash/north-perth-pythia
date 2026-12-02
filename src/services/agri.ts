@@ -558,3 +558,166 @@ export async function fetchDroughtMapDate(): Promise<Date | null> {
     return null;
   }
 }
+
+// 10. Rainfall totals for Listowel from Open-Meteo: model estimates for past days (not a rain gauge) and forecast
+export interface RainfallSummary {
+  past7Mm: number;
+  past30Mm: number;
+  next7Mm: number; // today and the next 6 days
+  next7SnowCm: number;
+  days: { date: string; mm: number }[]; // today and the next 6 days
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const sum = (xs: (number | null)[]) => xs.reduce<number>((a, x) => a + (x ?? 0), 0);
+
+export async function fetchRainfall(): Promise<RainfallSummary | null> {
+  try {
+    const res = await fetch(
+      'https://api.open-meteo.com/v1/forecast?latitude=43.73&longitude=-80.95&daily=precipitation_sum,snowfall_sum&past_days=30&forecast_days=7&timezone=America%2FToronto',
+    );
+    if (!res.ok) return null;
+    const d = (await res.json())?.daily;
+    const time: string[] = d?.time ?? [];
+    const rain: (number | null)[] = d?.precipitation_sum ?? [];
+    const snow: (number | null)[] = d?.snowfall_sum ?? [];
+    const today = time.length - 7; // past_days=30 then today + 6 forecast days
+    if (today < 30) return null;
+    return {
+      past7Mm: round1(sum(rain.slice(today - 7, today))),
+      past30Mm: round1(sum(rain.slice(today - 30, today))),
+      next7Mm: round1(sum(rain.slice(today))),
+      next7SnowCm: round1(sum(snow.slice(today))),
+      days: time.slice(today).map((date, i) => ({ date, mm: round1(rain[today + i] ?? 0) })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// 11. Spray planner: daylight hours in the next 48 h where the Delta-T check (calculateSprayWindow) is OPTIMAL
+// and rain is unlikely (≤30 %) for that hour and the two after it, grouped into windows.
+export interface SprayWindow {
+  start: string; // local ISO hour, e.g. 2026-12-02T10:00
+  end: string; // last good hour
+  hours: number;
+  deltaTMin: number;
+  deltaTMax: number;
+}
+
+export interface SprayPlan {
+  windows: SprayWindow[];
+  // Why daylight hours were ruled out, for when there are no windows
+  blockedBy: { wind: number; calm: number; rain: number; deltaT: number };
+}
+
+export async function fetchSprayPlan(): Promise<SprayPlan | null> {
+  try {
+    const res = await fetch(
+      'https://api.open-meteo.com/v1/forecast?latitude=43.73&longitude=-80.95&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation_probability,is_day&forecast_hours=50&timezone=America%2FToronto',
+    );
+    if (!res.ok) return null;
+    const h = (await res.json())?.hourly;
+    const time: string[] = h?.time ?? [];
+    if (time.length < 3) return null;
+    const pop = (i: number) => h.precipitation_probability?.[i] ?? 0;
+    const blockedBy = { wind: 0, calm: 0, rain: 0, deltaT: 0 };
+    const good: { i: number; dt: number }[] = [];
+
+    for (let i = 0; i < Math.min(48, time.length - 2); i++) {
+      if (!h.is_day?.[i]) continue;
+      const c = calculateSprayWindow(h.temperature_2m[i], h.relative_humidity_2m[i], h.wind_speed_10m[i]);
+      if (Math.max(pop(i), pop(i + 1), pop(i + 2)) > 30) blockedBy.rain++;
+      else if (c.status === 'DRIFT_RISK') blockedBy.wind++;
+      else if (c.status === 'INVERSION_RISK') blockedBy.calm++;
+      else if (c.status !== 'OPTIMAL') blockedBy.deltaT++;
+      else good.push({ i, dt: c.deltaTCelsius });
+    }
+
+    const windows: SprayWindow[] = [];
+    for (const g of good) {
+      const last = windows[windows.length - 1];
+      const prevIdx = last ? time.indexOf(last.end) : -2;
+      if (last && g.i === prevIdx + 1) {
+        last.end = time[g.i];
+        last.hours++;
+        last.deltaTMin = Math.min(last.deltaTMin, g.dt);
+        last.deltaTMax = Math.max(last.deltaTMax, g.dt);
+      } else {
+        windows.push({ start: time[g.i], end: time[g.i], hours: 1, deltaTMin: g.dt, deltaTMax: g.dt });
+      }
+    }
+    return { windows, blockedBy };
+  } catch {
+    return null;
+  }
+}
+
+// 12. Winter cold stress for cattle, from the current temperature and wind. Wind chill uses Environment Canada's
+// formula. Thresholds follow common extension guidance on lower critical temperatures (newborn calves ~10 °C,
+// calves over ~3 weeks ~0 °C, cows with a dry winter coat well below freezing); they are general guidance, not
+// veterinary advice.
+export function windChillC(tempC: number, windKmh: number): number {
+  if (tempC > 10 || windKmh < 5) return tempC;
+  const v = Math.pow(windKmh, 0.16);
+  return Math.round(13.12 + 0.6215 * tempC - 11.37 * v + 0.3965 * tempC * v);
+}
+
+export interface ColdStress {
+  windChill: number;
+  level: 'NONE' | 'NEWBORN' | 'YOUNG_STOCK' | 'ALL_STOCK' | 'SEVERE';
+  label: string;
+  advice: string;
+}
+
+export function calculateColdStress(tempC: number, windKmh: number): ColdStress {
+  const wc = windChillC(tempC, windKmh);
+  if (wc > 10)
+    return { windChill: wc, level: 'NONE', label: 'No cold stress', advice: 'Above the comfort range of newborn calves.' };
+  if (wc > 0)
+    return {
+      windChill: wc,
+      level: 'NEWBORN',
+      label: 'Newborn calves feel the cold',
+      advice: 'Keep newborns dry with deep straw bedding and out of drafts; calf jackets help in the first weeks.',
+    };
+  if (wc > -15)
+    return {
+      windChill: wc,
+      level: 'YOUNG_STOCK',
+      label: 'Calves under cold stress',
+      advice: 'Calves need extra energy: feed more milk or replacer, keep bedding deep and dry, and block drafts at calf height.',
+    };
+  if (wc > -28)
+    return {
+      windChill: wc,
+      level: 'ALL_STOCK',
+      label: 'Cold stress for all stock',
+      advice: 'Outdoor cattle need more feed energy and windbreaks; check that water is open, and dry off newborns quickly.',
+    };
+  return {
+    windChill: wc,
+    level: 'SEVERE',
+    label: 'Severe cold: frostbite risk',
+    advice: 'Frostbite risk for newborns (ears, tails, teats). Shelter calving, keep water open, and feed extra energy to all stock.',
+  };
+}
+
+// 13. Latest Field Crop News posts (Ontario field crop team), via /api/crop-news
+export interface CropNewsPost {
+  title: string;
+  link: string;
+  date: string;
+  summary: string;
+}
+
+export async function fetchCropNews(): Promise<CropNewsPost[] | null> {
+  try {
+    const res = await fetch('/api/crop-news');
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.posts) ? (data.posts as CropNewsPost[]) : null;
+  } catch {
+    return null;
+  }
+}

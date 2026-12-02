@@ -44,6 +44,7 @@ export default defineConfig({
       '/api/burn-status': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
       '/api/mvca-notice': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
       '/api/municipal-notices': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
+      '/api/crop-news': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
       '/api/511': {
         target: 'https://511on.ca',
         changeOrigin: true,
