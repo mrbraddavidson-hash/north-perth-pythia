@@ -25,6 +25,7 @@ import {
   fetchLiveCommodities,
   fetchLiveChuData,
   fetchLiveUsdCadRate,
+  fetchDroughtMapDate,
   calculateCashGrain,
   loadSavedBasis,
   saveBasis,
@@ -35,6 +36,8 @@ import {
 } from '../services/agri';
 import { WeatherTelemetry } from '../services/types';
 import { BurnStatusCard } from './BurnStatusCard';
+import { UpdatedStamp } from './UpdatedStamp';
+import { usePolled } from '../hooks/usePolled';
 
 interface AgriFuelModalProps {
   isOpen: boolean;
@@ -63,6 +66,9 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
   const [fieldAcres, setFieldAcres] = useState<number>(100);
   const [fieldYield, setFieldYield] = useState<number>(195); // bu/acre
   const [loading, setLoading] = useState<boolean>(false);
+  // When each feed last loaded successfully
+  const [loadedAt, setLoadedAt] = useState<{ soil?: Date; markets?: Date; chu?: Date }>({});
+  const { data: droughtMapDate } = usePolled(fetchDroughtMapDate, 6 * 60 * 60 * 1000);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -77,9 +83,21 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
       fetchLiveUsdCadRate(),
     ]).then(([soilRes, commRes, chuRes, fxRes]) => {
       if (!mounted) return;
-      if (soilRes.status === 'fulfilled' && soilRes.value) setSoil(soilRes.value);
-      if (commRes.status === 'fulfilled' && commRes.value) setCommodities(commRes.value);
-      if (chuRes.status === 'fulfilled' && chuRes.value) setChuData(chuRes.value);
+      const now = new Date();
+      const ok: { soil?: Date; markets?: Date; chu?: Date } = {};
+      if (soilRes.status === 'fulfilled' && soilRes.value) {
+        setSoil(soilRes.value);
+        ok.soil = now;
+      }
+      if (commRes.status === 'fulfilled' && commRes.value.length) {
+        setCommodities(commRes.value);
+        ok.markets = now;
+      }
+      if (chuRes.status === 'fulfilled' && chuRes.value) {
+        setChuData(chuRes.value);
+        ok.chu = now;
+      }
+      setLoadedAt((prev) => ({ ...prev, ...ok }));
       if (fxRes.status === 'fulfilled' && fxRes.value) setUsdCadRate(fxRes.value);
       setLoading(false);
     });
@@ -744,6 +762,28 @@ export const AgriFuelModal: React.FC<AgriFuelModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {activeTab === 'drought' ? (
+            droughtMapDate && (
+              <p className="mt-3 text-[9px] text-slate-500 font-mono">
+                Latest AAFC map: {droughtMapDate.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
+              </p>
+            )
+          ) : (
+            <UpdatedStamp
+              className="mt-3"
+              label={activeTab === 'basis' ? 'Prices updated' : 'Updated'}
+              at={
+                activeTab === 'spray'
+                  ? weather?.updatedAt
+                  : activeTab === 'soil'
+                    ? loadedAt.soil
+                    : activeTab === 'chu'
+                      ? loadedAt.chu
+                      : loadedAt.markets
+              }
+            />
           )}
         </div>
 

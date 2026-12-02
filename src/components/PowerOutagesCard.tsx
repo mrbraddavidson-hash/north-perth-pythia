@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Zap, ExternalLink, MapPin } from 'lucide-react';
 import { fetchHydroOutages, HYDRO_ONE_OUTAGE_MAP_URL } from '../services/api';
-import { HydroOutageReport } from '../services/types';
+import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 5 * 60 * 1000;
 
@@ -12,28 +13,7 @@ const time = (iso: string) =>
 export const PowerOutagesCard: React.FC<{ onFlyToCoord?: (coords: [number, number], zoom?: number) => void }> = ({
   onFlyToCoord,
 }) => {
-  const [report, setReport] = useState<HydroOutageReport | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      const r = await fetchHydroOutages();
-      if (cancelled) return;
-      if (r) {
-        setReport(r);
-        setFailed(false);
-      } else setFailed(true); // keep the last good list if a refresh fails
-    };
-    load();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) load();
-    }, REFRESH_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, []);
+  const { data: report, failed, updatedAt } = usePolled(fetchHydroOutages, REFRESH_MS);
 
   const outages = report?.outages ?? [];
   const customers = outages.reduce((sum, o) => sum + o.customers, 0);
@@ -105,10 +85,11 @@ export const PowerOutagesCard: React.FC<{ onFlyToCoord?: (coords: [number, numbe
 
       {report && (
         <p className="text-[9px] text-slate-500">
-          Hydro One data {report.updatedAt ? `as of ${time(report.updatedAt)}` : ''}
+          {report.updatedAt ? `Hydro One map as of ${time(report.updatedAt)}` : 'Hydro One map'}
           {failed && ' · refresh failed, showing last list'}
         </p>
       )}
+      <UpdatedStamp at={updatedAt} label="Checked" />
     </div>
   );
 };

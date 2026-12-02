@@ -42,6 +42,7 @@ import { RainfallCard } from './RainfallCard';
 import { SprayPlannerCard } from './SprayPlannerCard';
 import { CropNewsCard } from './CropNewsCard';
 import { ColdStressCard } from './ColdStressCard';
+import { UpdatedStamp, formatUpdated } from './UpdatedStamp';
 import { MvcaNoticeBlock } from './MvcaNoticeBlock';
 import { MunicipalNoticesCard } from './MunicipalNoticesCard';
 import { fetchEcccAlerts, getWeatherAlerts } from '../services/api';
@@ -52,6 +53,7 @@ import {
   fetchLiveCommodities,
   fetchLiveChuData,
   fetchLiveUsdCadRate,
+  fetchDroughtMapDate,
   calculateCashGrain,
   calculateDairyHeatStress,
   loadSavedBasis,
@@ -125,27 +127,50 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
   const [fieldYield, setFieldYield] = useState<number>(195); // bu/acre
 
   const [isLoadingAgri, setIsLoadingAgri] = useState<boolean>(false);
+  // When each agri feed last loaded successfully
+  const [agriUpdated, setAgriUpdated] = useState<{ soil?: Date; markets?: Date; chu?: Date; fx?: Date }>({});
 
   useEffect(() => {
     let mounted = true;
-    setIsLoadingAgri(true);
-
-    Promise.allSettled([
-      fetchLiveSoilTelemetry(),
-      fetchLiveCommodities(),
-      fetchLiveChuData(plantingDate),
-      fetchLiveUsdCadRate(),
-    ]).then(([soilRes, commRes, chuRes, fxRes]) => {
-      if (!mounted) return;
-      if (soilRes.status === 'fulfilled' && soilRes.value) setSoil(soilRes.value);
-      if (commRes.status === 'fulfilled' && commRes.value) setCommodities(commRes.value);
-      if (chuRes.status === 'fulfilled' && chuRes.value) setChuData(chuRes.value);
-      if (fxRes.status === 'fulfilled' && fxRes.value) setUsdCadRate(fxRes.value);
-      setIsLoadingAgri(false);
-    });
+    const load = () => {
+      setIsLoadingAgri(true);
+      Promise.allSettled([
+        fetchLiveSoilTelemetry(),
+        fetchLiveCommodities(),
+        fetchLiveChuData(plantingDate),
+        fetchLiveUsdCadRate(),
+      ]).then(([soilRes, commRes, chuRes, fxRes]) => {
+        if (!mounted) return;
+        const now = new Date();
+        const ok: { soil?: Date; markets?: Date; chu?: Date; fx?: Date } = {};
+        if (soilRes.status === 'fulfilled' && soilRes.value) {
+          setSoil(soilRes.value);
+          ok.soil = now;
+        }
+        if (commRes.status === 'fulfilled' && commRes.value.length) {
+          setCommodities(commRes.value);
+          ok.markets = now;
+        }
+        if (chuRes.status === 'fulfilled' && chuRes.value) {
+          setChuData(chuRes.value);
+          ok.chu = now;
+        }
+        if (fxRes.status === 'fulfilled' && fxRes.value) {
+          setUsdCadRate(fxRes.value);
+          ok.fx = now;
+        }
+        setAgriUpdated((prev) => ({ ...prev, ...ok }));
+        setIsLoadingAgri(false);
+      });
+    };
+    load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load();
+    }, 10 * 60 * 1000);
 
     return () => {
       mounted = false;
+      window.clearInterval(timer);
     };
   }, [plantingDate]);
 
@@ -160,7 +185,8 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
   const dairyStress: LivestockStressTelemetry | null = weather
     ? calculateDairyHeatStress(weather.temperatureC, weather.humidityPercent)
     : null;
-  const { data: ecccAlerts } = usePolled(fetchEcccAlerts, 10 * 60 * 1000);
+  const { data: ecccAlerts, updatedAt: alertsUpdatedAt } = usePolled(fetchEcccAlerts, 10 * 60 * 1000);
+  const { data: droughtMapDate } = usePolled(fetchDroughtMapDate, 6 * 60 * 60 * 1000);
   const weatherAlerts = getWeatherAlerts(weather, ecccAlerts);
 
   // Commodity futures lookup
@@ -313,6 +339,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               <div className="text-[10px] text-slate-300 leading-relaxed bg-emerald-950/20 p-2 rounded border border-emerald-500/20">
                 {sprayInfo.recommendation}
               </div>
+              <UpdatedStamp at={weather?.updatedAt} />
             </div>
 
             {/* 1b. Spray windows over the next 48 h */}
@@ -320,7 +347,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
 
             {/* 2. Livestock: heat stress (THI) in warm weather, cold stress below 15 °C */}
             {temp! < 15 ? (
-              <ColdStressCard tempC={temp!} windKmh={wind!} />
+              <ColdStressCard tempC={temp!} windKmh={wind!} updatedAt={weather?.updatedAt} />
             ) : (
             <div className="p-3 rounded bg-slate-900/90 border border-blue-500/40 shadow-sm space-y-2">
               <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
@@ -351,6 +378,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                   {dairyStress.barnVentilationAdvice}
                 </div>
               </div>
+              <UpdatedStamp at={weather?.updatedAt} />
             </div>
             )}
 
@@ -416,6 +444,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                       <span>FAO-56 ET₀: {soil.et0Mm ?? '—'} mm/day</span>
                     </div>
                   </div>
+                  <UpdatedStamp at={agriUpdated.soil} />
                 </div>
               ) : (
                 <div className="text-center py-2 text-slate-500 text-[10px] animate-pulse">
@@ -466,6 +495,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                     <div className="text-white font-bold">{chuData.cropPhase}</div>
                     <div className="text-slate-300">{chuData.phaseDescription}</div>
                   </div>
+                  <UpdatedStamp at={agriUpdated.chu} />
                 </div>
               ) : (
                 <div className="text-center py-2 text-slate-500 text-[10px] animate-pulse">
@@ -479,6 +509,11 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               <div className="text-[10px]">
                 <div className="text-white font-semibold">AAFC Drought Monitor Overlay</div>
                 <div className="text-slate-400 text-[9px]">Agriculture Canada soil deficit map</div>
+                {droughtMapDate && (
+                  <div className="text-slate-500 text-[9px] font-mono">
+                    Latest map: {droughtMapDate.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
+                  </div>
+                )}
               </div>
               {onToggleDroughtLayer && (
                 <button
@@ -511,6 +546,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
               <span className="text-slate-400">USD/CAD (YAHOO FINANCE):</span>
               <span className="font-bold text-emerald-400 font-mono">
                 {usdCadRate !== null ? `1 USD = $${usdCadRate.toFixed(4)} CAD` : 'unavailable'}
+                {agriUpdated.fx && <span className="block text-[9px] text-slate-500 font-normal text-right">Updated {formatUpdated(agriUpdated.fx)}</span>}
               </span>
             </div>
 
@@ -632,6 +668,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                   </div>
                 </div>
               </div>
+              <UpdatedStamp at={agriUpdated.markets} label="Prices updated" />
             </div>
 
             {/* Live CBOT / CME Commodity Futures */}
@@ -676,6 +713,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                   </div>
                 )}
               </div>
+              <UpdatedStamp at={agriUpdated.markets} />
             </div>
           </div>
         )}
@@ -727,6 +765,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                 </div>
               </div>
             ))}
+            <UpdatedStamp at={alertsUpdatedAt} label="Environment Canada alerts checked" className="px-1 -mt-1" />
 
             {/* School bus delays/cancellations (HPSTS) — weather-driven, so it lives with the weather */}
             <SchoolBusCard />
@@ -771,6 +810,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                     <div className="font-bold text-cyan-300">{weather.conditionLabel}</div>
                   </div>
                 </div>
+                <UpdatedStamp at={weather.updatedAt} />
               </div>
             )}
 
@@ -795,6 +835,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                     </div>
                   ))}
                 </div>
+                <UpdatedStamp at={weather.updatedAt} label="Forecast updated" />
               </div>
             )}
 
@@ -823,6 +864,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                     );
                   })}
                 </div>
+                <UpdatedStamp at={weather.updatedAt} label="Forecast updated" />
               </div>
             )}
 
@@ -840,8 +882,9 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
                     <span className="text-slate-300 truncate max-w-[170px]" title={g.stationName}>
                       {g.stationName.replace('Middle Maitland River', 'Mid-Maitland').replace('Maitland River', 'Maitland')}
                     </span>
-                    <span className="font-bold text-white font-mono">
+                    <span className="font-bold text-white font-mono text-right">
                       {g.waterLevelMeters.toFixed(2)}m <span className="text-slate-400 font-normal">({g.dischargeM3s.toFixed(2)} m³/s)</span>
+                      <span className="block text-[8px] text-slate-500 font-normal">Reading {formatUpdated(g.timestamp)}</span>
                     </span>
                   </div>
                 ))}
@@ -858,6 +901,7 @@ export const RightIntelPanel: React.FC<RightIntelPanelProps> = ({
             <div className="text-[10px] text-slate-400 px-1">
               Elevators, feed mills, livestock auction and agronomy in and around North Perth, from public business
               listings. Call ahead to confirm hours and services.
+              <span className="block text-[9px] text-slate-500 font-mono mt-0.5">Listings checked Nov 28, 2026</span>
             </div>
 
             {NORTH_PERTH_AGRI_HUBS.map((hub) => (

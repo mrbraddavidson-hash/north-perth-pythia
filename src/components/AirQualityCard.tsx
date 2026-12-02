@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Wind, ExternalLink } from 'lucide-react';
 import { fetchAirQuality } from '../services/api';
-import { AirQualityReport } from '../services/types';
+import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 30 * 60 * 1000;
 const AQHI_INFO_URL = 'https://weather.gc.ca/airquality/pages/onaq-030_e.html'; // Kitchener
@@ -18,28 +19,7 @@ const fmt = (n: number) => (n > 10 ? '10+' : String(Math.round(n)));
 
 // Air Quality Health Index (smoke, ozone, fine particles) for the nearest Environment Canada AQHI location.
 export const AirQualityCard: React.FC = () => {
-  const [report, setReport] = useState<AirQualityReport | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      const r = await fetchAirQuality();
-      if (cancelled) return;
-      if (r) {
-        setReport(r);
-        setFailed(false);
-      } else setFailed(true);
-    };
-    load();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) load();
-    }, REFRESH_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, []);
+  const { data: report, failed, updatedAt } = usePolled(fetchAirQuality, REFRESH_MS);
 
   const headline = report?.current ?? report?.forecast[0]?.aqhi ?? null;
   const b = headline !== null ? band(headline) : null;
@@ -87,6 +67,7 @@ export const AirQualityCard: React.FC = () => {
             {report.observedAt &&
               ` · ${new Date(report.observedAt).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto' })}`}
           </p>
+          <UpdatedStamp at={updatedAt} />
         </>
       )}
     </div>

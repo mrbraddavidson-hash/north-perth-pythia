@@ -2,6 +2,7 @@ import React from 'react';
 import { Building2, ExternalLink } from 'lucide-react';
 import { fetchMunicipalNotices, NORTH_PERTH_NEWS_URL } from '../services/api';
 import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 30 * 60 * 1000;
 
@@ -12,7 +13,7 @@ const formatDate = (iso: string) =>
 
 // Recent North Perth notices about roads, water service and construction, from the municipality's news feed.
 export const MunicipalNoticesCard: React.FC = () => {
-  const { data, failed } = usePolled(fetchMunicipalNotices, REFRESH_MS);
+  const { data, failed, updatedAt } = usePolled(fetchMunicipalNotices, REFRESH_MS);
 
   return (
     <div className="p-3 rounded bg-slate-900/90 border border-slate-700 shadow-sm space-y-2 font-mono">
@@ -56,6 +57,7 @@ export const MunicipalNoticesCard: React.FC = () => {
           ))}
         </div>
       )}
+      <UpdatedStamp at={updatedAt} />
     </div>
   );
 };

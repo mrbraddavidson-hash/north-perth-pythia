@@ -2,6 +2,7 @@ import React from 'react';
 import { CloudRain } from 'lucide-react';
 import { fetchRainfall } from '../services/agri';
 import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -10,7 +11,7 @@ const weekday = (date: string) =>
 
 // Rain totals for the last 7 / 30 days and the coming week (Open-Meteo model estimates for Listowel).
 export const RainfallCard: React.FC = () => {
-  const { data, failed } = usePolled(fetchRainfall, REFRESH_MS);
+  const { data, failed, updatedAt } = usePolled(fetchRainfall, REFRESH_MS);
   const maxDay = Math.max(5, ...(data?.days.map((d) => d.mm) ?? [0]));
 
   return (
@@ -55,6 +56,7 @@ export const RainfallCard: React.FC = () => {
             {data.next7SnowCm > 0 && `Includes about ${data.next7SnowCm} cm of snow in the next 7 days. `}
             Model estimates from Open-Meteo, not a rain gauge.
           </p>
+          <UpdatedStamp at={updatedAt} />
         </>
       )}
     </div>

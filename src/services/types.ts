@@ -53,6 +53,7 @@ export interface WeatherTelemetry {
   cloudCoverPercent: number;
   dailyForecast?: DailyForecast[];
   hourlyForecast?: HourlyForecastItem[];
+  updatedAt: string; // when this site fetched it (ISO)
 }
 
 export interface CameraViewItem {

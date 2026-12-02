@@ -376,6 +376,7 @@ export async function fetchWeatherTelemetry(): Promise<WeatherTelemetry | null> 
       cloudCoverPercent: curr.cloud_cover ?? 45,
       dailyForecast,
       hourlyForecast,
+      updatedAt: new Date().toISOString(),
     };
     setCached('weather-telemetry', result, 2 * 60 * 1000);
     return result;

@@ -2,6 +2,7 @@ import React from 'react';
 import { Newspaper, ExternalLink } from 'lucide-react';
 import { fetchCropNews } from '../services/agri';
 import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -10,7 +11,7 @@ const formatDate = (iso: string) =>
 
 // Latest posts from Field Crop News, the Ontario field crop specialists' site.
 export const CropNewsCard: React.FC = () => {
-  const { data, failed } = usePolled(fetchCropNews, REFRESH_MS);
+  const { data, failed, updatedAt } = usePolled(fetchCropNews, REFRESH_MS);
 
   return (
     <div className="p-3 rounded bg-slate-900/90 border border-slate-700 shadow-sm space-y-2">
@@ -50,6 +51,7 @@ export const CropNewsCard: React.FC = () => {
           ))}
         </div>
       )}
+      <UpdatedStamp at={updatedAt} />
     </div>
   );
 };

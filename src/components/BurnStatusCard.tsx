@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Flame, ExternalLink } from 'lucide-react';
 import {
   BurnBanStatus,
@@ -6,6 +6,8 @@ import {
   NORTH_PERTH_BURN_PERMITS_URL,
   NORTH_PERTH_FIRE_PHONE,
 } from '../services/agri';
+import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 30 * 60 * 1000;
 
@@ -15,28 +17,7 @@ const formatDate = (iso: string) =>
 // Open-air fire ban status from North Perth's posted notices. Never claims burning is allowed on its own:
 // a permit (rural properties, 24 h notice) is always required, and the fire department has the final word.
 export const BurnStatusCard: React.FC<{ variant?: 'row' | 'card' }> = ({ variant = 'row' }) => {
-  const [status, setStatus] = useState<BurnBanStatus | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      const s = await fetchBurnBanStatus();
-      if (cancelled) return;
-      if (s) {
-        setStatus(s);
-        setFailed(false);
-      } else setFailed(true);
-    };
-    load();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) load();
-    }, REFRESH_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, []);
+  const { data: status, failed, updatedAt } = usePolled(fetchBurnBanStatus, REFRESH_MS);
 
   const ban = status?.status === 'BAN';
   const badge = !status
@@ -81,6 +62,7 @@ export const BurnStatusCard: React.FC<{ variant?: 'row' | 'card' }> = ({ variant
           <span>Fire Dept: {NORTH_PERTH_FIRE_PHONE}</span>
           {links}
         </div>
+        <UpdatedStamp at={updatedAt} label="Checked" className="mt-1" />
       </div>
     );
   }
@@ -97,6 +79,7 @@ export const BurnStatusCard: React.FC<{ variant?: 'row' | 'card' }> = ({ variant
       <p className="text-slate-400 leading-snug">
         {detail} {links}
       </p>
+      <UpdatedStamp at={updatedAt} label="Checked" />
     </div>
   );
 };

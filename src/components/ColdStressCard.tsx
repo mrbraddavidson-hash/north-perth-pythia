@@ -1,6 +1,7 @@
 import React from 'react';
 import { Snowflake } from 'lucide-react';
 import { calculateColdStress, ColdStress } from '../services/agri';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const BADGE: Record<ColdStress['level'], string> = {
   NONE: 'bg-emerald-950/90 text-emerald-300 border-emerald-500',
@@ -11,7 +12,7 @@ const BADGE: Record<ColdStress['level'], string> = {
 };
 
 // Winter counterpart of the dairy THI card: wind chill and cold stress guidance for cattle.
-export const ColdStressCard: React.FC<{ tempC: number; windKmh: number }> = ({ tempC, windKmh }) => {
+export const ColdStressCard: React.FC<{ tempC: number; windKmh: number; updatedAt?: string }> = ({ tempC, windKmh, updatedAt }) => {
   const c = calculateColdStress(tempC, windKmh);
   return (
     <div className="p-3 rounded bg-slate-900/90 border border-blue-500/40 shadow-sm space-y-2">
@@ -37,6 +38,7 @@ export const ColdStressCard: React.FC<{ tempC: number; windKmh: number }> = ({ t
       </div>
       <p className="text-[10px] text-slate-300 leading-relaxed">{c.advice}</p>
       <p className="text-[9px] text-slate-500">General guidance for cattle outdoors or in open housing; not veterinary advice.</p>
+      <UpdatedStamp at={updatedAt} />
     </div>
   );
 };

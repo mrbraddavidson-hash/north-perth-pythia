@@ -10,6 +10,7 @@ import {
 } from '../services/types';
 import { NORTH_PERTH_COORDS, NORTH_PERTH_TOWNS, TownMarker } from '../services/api';
 import { NORTH_PERTH_AGRI_HUBS, AgriHubLocation } from '../services/agri';
+import { formatUpdated } from './UpdatedStamp';
 import { LISTOWEL_HELIPAD_COORDS, SquallTrajectory } from '../services/squall';
 import { IssTelemetry } from '../services/space';
 import { SeismicEvent } from '../services/hazards';
@@ -824,6 +825,7 @@ export const MapView: React.FC<MapProps> = ({
           <div class="text-[11px] text-slate-300">Water Level: <span class="text-emerald-300 font-bold">${gauge.waterLevelMeters.toFixed(3)} m</span></div>
           <div class="text-[11px] text-slate-300">Discharge Flow: <span class="text-cyan-300 font-bold">${gauge.dischargeM3s.toFixed(3)} m³/s</span></div>
           <div class="text-[11px] text-slate-300">Trend: <span class="text-emerald-400 font-semibold">${gauge.trend}</span></div>
+          <div class="text-[11px] text-slate-300">Reading: <span class="text-white">${formatUpdated(gauge.timestamp)}</span></div>
           <div class="text-[10px] text-emerald-400 pt-1 font-semibold">• LIVE WATEROFFICE TELEMETRY</div>
         </div>
       `);

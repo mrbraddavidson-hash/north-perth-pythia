@@ -2,6 +2,7 @@ import React from 'react';
 import { CalendarClock } from 'lucide-react';
 import { fetchSprayPlan, SprayPlan } from '../services/agri';
 import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -34,7 +35,7 @@ function mainReason(plan: SprayPlan) {
 
 // Upcoming daylight spray windows over the next 48 h, using the same Delta-T and wind check as the live card.
 export const SprayPlannerCard: React.FC = () => {
-  const { data, failed } = usePolled(fetchSprayPlan, REFRESH_MS);
+  const { data, failed, updatedAt } = usePolled(fetchSprayPlan, REFRESH_MS);
 
   return (
     <div className="p-3 rounded bg-slate-900/90 border border-emerald-500/30 shadow-sm space-y-2">
@@ -70,6 +71,7 @@ export const SprayPlannerCard: React.FC = () => {
         Daylight hours with Delta-T 2–8 °C, wind 4–22 km/h and rain unlikely for 3 h, from the Open-Meteo forecast. Always
         follow the product label.
       </p>
+      <UpdatedStamp at={updatedAt} label="Forecast updated" />
     </div>
   );
 };

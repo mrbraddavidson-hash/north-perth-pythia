@@ -2,6 +2,7 @@ import React from 'react';
 import { ExternalLink, Waves } from 'lucide-react';
 import { fetchMvcaNotice, MVCA_FLOOD_NOTICES_URL } from '../services/api';
 import { usePolled } from '../hooks/usePolled';
+import { UpdatedStamp } from './UpdatedStamp';
 
 const REFRESH_MS = 30 * 60 * 1000;
 
@@ -17,7 +18,7 @@ const formatDate = (iso: string) =>
 
 // Header and message for the MVCA card: MVCA's own latest flood message, never one inferred from gauges.
 export const MvcaNoticeBlock: React.FC = () => {
-  const { data, failed } = usePolled(fetchMvcaNotice, REFRESH_MS);
+  const { data, failed, updatedAt } = usePolled(fetchMvcaNotice, REFRESH_MS);
   const notice = data?.notice ?? null;
   const active = data?.current && notice ? LEVEL[notice.level] : null;
 
@@ -62,6 +63,7 @@ export const MvcaNoticeBlock: React.FC = () => {
         >
           {active ? 'Full message' : 'MVCA flood notices'} <ExternalLink className="w-2.5 h-2.5" />
         </a>
+        <UpdatedStamp at={updatedAt} label="Checked" />
       </div>
     </>
   );

@@ -24,6 +24,7 @@ import { WeatherTelemetry, OpticMode } from '../services/types';
 import { calculateSprayWindow, SprayCondition } from '../services/agri';
 import { AuroraData, IssTelemetry } from '../services/space';
 import { SpaceWeatherBar } from './SpaceWeatherBar';
+import { formatUpdated } from './UpdatedStamp';
 
 export type RightPanelTab = 'agri' | 'markets' | 'weather' | 'hubs';
 
@@ -202,7 +203,7 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({
                 ? 'bg-rose-950/90 border-rose-500/70 text-rose-300 animate-pulse'
                 : 'bg-amber-950/90 border-amber-500/60 text-amber-300'
             }`}
-            title={`Delta-T: ${spray.deltaTCelsius}°C. Click to open full Agri Intel.`}
+            title={`Delta-T: ${spray.deltaTCelsius}°C (updated ${formatUpdated(weather!.updatedAt)}). Click to open full Agri Intel.`}
           >
             <Sprout className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
             <span className="font-bold hidden sm:inline">SPRAY:</span>
@@ -228,7 +229,7 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({
                 ? 'bg-cyan-950 border-cyan-400 text-white shadow-[0_0_10px_rgba(0,242,254,0.3)]'
                 : 'bg-slate-900/80 hover:bg-slate-800 border-slate-800 hover:border-cyan-500/50 text-slate-300'
             }`}
-            title="Toggle Live North Perth Weather & 3-Day Forecast Panel"
+            title={`North Perth weather (updated ${formatUpdated(weather.updatedAt)}). Opens the weather panel.`}
           >
             <CloudSun className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0 animate-pulse" />
             <span className="text-cyan-300 font-bold">{weather.temperatureC}°C</span>
