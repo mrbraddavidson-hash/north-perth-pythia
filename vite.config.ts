@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  // satellite.js ships an optional WASM worker (unused here) with top-level await; ES workers can bundle it
+  worker: { format: 'es' },
   plugins: [
     react(),
     tailwindcss(),
@@ -45,6 +47,9 @@ export default defineConfig({
       '/api/mvca-notice': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
       '/api/municipal-notices': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
       '/api/crop-news': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
+      '/api/fires': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
+      '/api/wx-times': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
+      '/api/satellites': { target: 'https://north-perth-pythia.pages.dev', changeOrigin: true },
       '/api/511': {
         target: 'https://511on.ca',
         changeOrigin: true,

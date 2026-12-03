@@ -31,12 +31,44 @@ import {
 } from './services/hazards';
 import { fetchLiveMilitaryFlights, MilitaryFlight } from './services/godseye';
 import { Layers, Activity, Sprout, CloudSun, Construction } from 'lucide-react';
+import { readSharedView } from './services/shareLink';
+
+// A shared link (#view=3d&cam=…&layers=…) opens with the sender's view, layers and sensor look
+const SHARED_VIEW = readSharedView();
+
+// Layer visibility - Farm & Agrometeorology defaults
+const DEFAULT_LAYERS: ActiveLayers = {
+  towns: true,
+  agriHubs: true,
+  cams: true,
+  radar: true,
+  squall: true,
+  flights: true,
+  military: false,
+  river: true,
+  weather: true,
+  maritime: false,
+  helipad: true,
+  seismic: false,
+  drought: false,
+  satellites: false,
+  lightning: false,
+  clouds: false,
+  wind: false,
+  fires: false,
+};
+
+const initialLayers = (): ActiveLayers => {
+  const shared = SHARED_VIEW?.layers;
+  if (!shared) return DEFAULT_LAYERS;
+  return Object.fromEntries(Object.keys(DEFAULT_LAYERS).map((k) => [k, shared.includes(k as keyof ActiveLayers)])) as unknown as ActiveLayers;
+};
 
 export function App() {
   const [isAgriModalOpen, setIsAgriModalOpen] = useState<boolean>(false);
   const [isRoadsModalOpen, setIsRoadsModalOpen] = useState<boolean>(false);
   const closeRoadsModal = useCallback(() => setIsRoadsModalOpen(false), []);
-  const [viewDimension, setViewDimension] = useState<'2d' | '3d'>('3d');
+  const [viewDimension, setViewDimension] = useState<'2d' | '3d'>(SHARED_VIEW?.view ?? '3d');
 
   // Desktop sidebars visibility state (Right panel defaults to true for Agricultural operations!)
   const [isLeftPanelOpen, setIsLeftPanelOpen] = useState<boolean>(false);
@@ -54,29 +86,13 @@ export function App() {
   // Mobile drawer states: 'none' | 'layers' | 'intel'
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'layers' | 'intel'>('none');
 
-  // Layer visibility state - Farm & Agrometeorology defaults
-  const [layers, setLayers] = useState<ActiveLayers>({
-    towns: true,
-    agriHubs: true,
-    cams: true,
-    radar: true,
-    squall: true,
-    flights: true,
-    military: false,
-    river: true,
-    weather: true,
-    maritime: false,
-    helipad: true,
-    seismic: false,
-    drought: false,
-    satellites: false,
-  });
+  const [layers, setLayers] = useState<ActiveLayers>(initialLayers);
 
   const [radarOpacity, setRadarOpacity] = useState<number>(0.65);
   // Store selection by id and resolve against the latest feed so track-lock and details stay live
   const [selectedFlightId, setSelectedFlightId] = useState<string | null>(null);
   const [selectedVesselId, setSelectedVesselId] = useState<number | null>(null);
-  const [opticMode, setOpticMode] = useState<OpticMode>('normal');
+  const [opticMode, setOpticMode] = useState<OpticMode>(SHARED_VIEW?.optic ?? 'normal');
 
   // Live Data states (empty initial state - strictly no simulated baseline)
   const [flights, setFlights] = useState<FlightData[]>([]);
@@ -215,6 +231,10 @@ export function App() {
         seismic: true,
         drought: false,
         satellites: true,
+        lightning: true,
+        clouds: true,
+        wind: true,
+        fires: true,
       });
     } else if (preset === 'weather') {
       setLayers({
@@ -232,6 +252,10 @@ export function App() {
         seismic: false,
         drought: false,
         satellites: false,
+        lightning: true,
+        clouds: true,
+        wind: true,
+        fires: false,
       });
     } else if (preset === 'rivers') {
       setLayers({
@@ -249,6 +273,10 @@ export function App() {
         seismic: false,
         drought: false,
         satellites: false,
+        lightning: false,
+        clouds: false,
+        wind: false,
+        fires: false,
       });
     } else if (preset === 'airspace') {
       setLayers({
@@ -266,6 +294,10 @@ export function App() {
         seismic: false,
         drought: false,
         satellites: true,
+        lightning: false,
+        clouds: false,
+        wind: false,
+        fires: false,
       });
     }
   };

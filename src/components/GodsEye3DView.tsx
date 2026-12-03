@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -17,7 +17,6 @@ import { NORTH_PERTH_AGRI_HUBS } from '../services/agri';
 import { cameraPopupHtml, attachLiveCamera, escapeHtml } from '../services/cameras';
 import { SquallTrajectory, LISTOWEL_HELIPAD_COORDS } from '../services/squall';
 import { SeismicEvent } from '../services/hazards';
-import { TargetSummary } from './TargetSummary';
 import { fetchEcccRadarTimes } from '../services/radar';
 import { RadarPrecipStatus } from './RadarPrecipStatus';
 import { GOOGLE_MAPS_KEY, attachGoogle3DTiles, Google3DTilesHandle } from '../services/google3dTiles';
@@ -25,13 +24,37 @@ import type { TrafficCamera } from '../services/types';
 import { MilitaryFlight, CANADIAN_MILITARY_INSTALLATIONS } from '../services/godseye';
 import { MaritimeVessel } from '../services/maritime';
 import { IssTelemetry } from '../services/space';
+import { buildContacts, Contact, KIND_STYLE } from './godseye/contacts';
+import { TrackCard } from './godseye/TrackCard';
+import { TacticalHud } from './godseye/TacticalHud';
+import { Weather4DControl, WX_STEPS, WX_NOW_INDEX } from './godseye/Weather4DControl';
+import {
+  GEOMET_LAYERS,
+  geometTiles,
+  fetchGeometTimeRanges,
+  snapToRange,
+  sunElevationDeg,
+  fetchFireHotspots,
+  FireHotspot,
+  TimeRange,
+} from '../services/weather4d';
+import { readSharedView, buildShareUrl } from '../services/shareLink';
+import {
+  SAT_GROUPS,
+  SatGroupId,
+  TrackedSat,
+  fetchSatGroup,
+  satContacts,
+  groundTrack,
+  nextPasses,
+} from '../services/satellites';
+import { SatellitePanel, UpcomingPass } from './godseye/SatellitePanel';
 import {
   RotateCw,
   Compass,
   Plane,
   Ship,
   Crosshair,
-  Target,
   X,
   Orbit,
   ArrowUpRight,
@@ -42,9 +65,9 @@ import {
   Layers,
   Play,
   Pause,
-  Lock,
-  Unlock,
   Building2,
+  Share2,
+  ScanLine,
 } from 'lucide-react';
 
 // Environment Canada 1 km radar, animated. Rain and snow are separate WMS layers (GeoMet allows one
@@ -107,6 +130,39 @@ const MAP_TERRAIN = { source: 'dem-terrain', exaggeration: 1.6 };
 const formatRadarTime = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-CA', { timeZone: 'America/Toronto', hour: '2-digit', minute: '2-digit' });
 
+const floor10 = (ms: number) => Math.floor(ms / 600_000) * 600_000;
+const wxClock = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-CA', { timeZone: 'America/Toronto', hour: 'numeric', minute: '2-digit' });
+const TRACK_ZOOM: Record<Contact['kind'], number> = {
+  flight: 11,
+  military: 10,
+  vessel: 11,
+  satellite: 3.5,
+  camera: 13,
+  fire: 9,
+  quake: 7,
+};
+const MOVING = new Set<Contact['kind']>(['flight', 'military', 'vessel']);
+const TRAIL_MAX = 150;
+const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+// Raster overlay whose tiles are swapped as the timeline moves (one source per product)
+function setTimedRaster(map: maplibregl.Map, id: string, url: string | null, opacity: number, beforeId?: string) {
+  const src = map.getSource(id) as maplibregl.RasterTileSource | undefined;
+  if (!url) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+    return;
+  }
+  if (!src) {
+    map.addSource(id, { type: 'raster', tiles: [url], tileSize: 256, attribution: 'Weather © Environment and Climate Change Canada' });
+    const before = beforeId && map.getLayer(beforeId) ? beforeId : undefined;
+    map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity, 'raster-fade-duration': 0 } }, before);
+    return;
+  }
+  if ((src as any).tiles?.[0] !== url) src.setTiles([url]);
+  map.setLayoutProperty(id, 'visibility', 'visible');
+}
+
 interface GodsEye3DViewProps {
   layers: ActiveLayers;
   flights: FlightData[];
@@ -156,7 +212,6 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
   const [radarTimes, setRadarTimes] = useState<string[]>([]);
   const [radarFrame, setRadarFrame] = useState<number>(0);
   const [isRadarPlaying, setIsRadarPlaying] = useState<boolean>(true);
-  const [isFollowing, setIsFollowing] = useState<boolean>(false);
   const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
   const [showTelemetry, setShowTelemetry] = useState<boolean>(false);
   const orbitReqRef = useRef<number | null>(null);
@@ -168,6 +223,36 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
 
   // Markers cache
   const markersRef = useRef<{ [id: string]: maplibregl.Marker }>({});
+  const [mapInst, setMapInst] = useState<maplibregl.Map | null>(null);
+
+  // A shared link may carry a camera and a tracked target
+  const sharedRef = useRef(readSharedView());
+
+  // Track anything: one locked target (aircraft, ship, satellite, camera, fire, quake), its trail and what's nearby
+  const [trackKey, setTrackKey] = useState<string | null>(sharedRef.current?.track ?? null);
+  const [isLocked, setIsLocked] = useState<boolean>(true);
+  const [nearbyKm, setNearbyKm] = useState<number>(50);
+  const trailsRef = useRef(new Map<string, [number, number][]>());
+  const [trailTick, setTrailTick] = useState(0);
+  const lastTrackedRef = useRef<Contact | null>(null);
+
+  // Tactical HUD + share link
+  const [hudOn, setHudOn] = useState<boolean>(false);
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
+
+  // Satellites: CelesTrak groups propagated with SGP4, positions refreshed every 2 s
+  const [satGroups, setSatGroups] = useState<Set<SatGroupId>>(() => new Set(SAT_GROUPS.filter((g) => g.defaultOn).map((g) => g.id)));
+  const [satData, setSatData] = useState<Partial<Record<SatGroupId, TrackedSat[]>>>({});
+  const [satLoading, setSatLoading] = useState<Set<SatGroupId>>(new Set());
+  const [satNow, setSatNow] = useState<number>(() => Date.now());
+  const [upcomingPasses, setUpcomingPasses] = useState<UpcomingPass[] | null>(null);
+
+  // 4D weather timeline (clouds / lightning observed, wind forecast) and wildfire hotspots
+  const [fires, setFires] = useState<FireHotspot[]>([]);
+  const [wxIndex, setWxIndex] = useState<number>(WX_NOW_INDEX);
+  const [wxPlaying, setWxPlaying] = useState<boolean>(false);
+  const [wxBase, setWxBase] = useState<number>(() => floor10(Date.now()));
+  const [wxRanges, setWxRanges] = useState<Record<string, TimeRange | null>>({});
 
   // Initialize MapLibre 3D Terrain & Globe
   useEffect(() => {
@@ -177,10 +262,12 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
       container: containerRef.current,
       // Several data credits (imagery, ECCC radar, AAFC drought): keep them behind the ⓘ button
       attributionControl: { compact: true },
-      center: [NORTH_PERTH_COORDS[1], NORTH_PERTH_COORDS[0]], // [lon, lat]
-      zoom: 11.5,
-      pitch: 62,
-      bearing: -25,
+      center: sharedRef.current?.camera
+        ? [sharedRef.current.camera.lon, sharedRef.current.camera.lat]
+        : [NORTH_PERTH_COORDS[1], NORTH_PERTH_COORDS[0]], // [lon, lat]
+      zoom: sharedRef.current?.camera?.zoom ?? 11.5,
+      pitch: sharedRef.current?.camera?.pitch ?? 62,
+      bearing: sharedRef.current?.camera?.bearing ?? -25,
       maxPitch: 85,
       style: {
         version: 8,
@@ -274,6 +361,9 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
     map.on('move', updateCameraState);
 
     mapRef.current = map;
+    setMapInst(map);
+    // Dragging the map yourself releases the camera lock
+    map.on('dragstart', () => setIsLocked(false));
 
     // Compact attribution opens itself expanded the first time sources bring credits (any time after
     // 'load', and 'idle' may never fire while the radar loop repaints). Collapse it to the ⓘ button
@@ -292,6 +382,7 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
       if (orbitReqRef.current) cancelAnimationFrame(orbitReqRef.current);
       map.remove();
       mapRef.current = null;
+      setMapInst(null);
       // Markers belonged to the removed map; forget them so a re-created map gets fresh ones
       markersRef.current = {};
     };
@@ -389,17 +480,476 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
     };
   }, [layers.drought, layers.squall, layers.helipad, layers.satellites, squallTrajectory, iss]);
 
-  // Follow the selected aircraft / vessel as its live position updates
+  // ---- Satellites ----
+  useEffect(() => {
+    if (!layers.satellites) return;
+    let cancelled = false;
+    (async () => {
+      for (const g of satGroups) {
+        if (satData[g] || cancelled) continue;
+        setSatLoading((prev) => new Set(prev).add(g));
+        const sats = await fetchSatGroup(g);
+        if (cancelled) return;
+        setSatLoading((prev) => {
+          const next = new Set(prev);
+          next.delete(g);
+          return next;
+        });
+        if (sats) setSatData((prev) => ({ ...prev, [g]: sats }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layers.satellites, satGroups]);
+
+  useEffect(() => {
+    if (!layers.satellites) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setSatNow(Date.now());
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [layers.satellites]);
+
+  const activeSats = useMemo(() => {
+    const seen = new Set<string>();
+    const out: TrackedSat[] = [];
+    SAT_GROUPS.forEach((g) => {
+      if (!satGroups.has(g.id)) return;
+      (satData[g.id] ?? []).forEach((sat) => {
+        if (seen.has(sat.noradId)) return; // a satellite can be in several groups
+        seen.add(sat.noradId);
+        out.push(sat);
+      });
+    });
+    return out;
+  }, [satGroups, satData]);
+  const satList = useMemo(
+    () => (layers.satellites ? satContacts(activeSats, new Date(satNow)) : []),
+    [layers.satellites, activeSats, satNow]
+  );
+
+  // Naked-eye passes over Listowel for space stations and the brightest satellites (computed in small batches)
+  useEffect(() => {
+    if (!layers.satellites) return;
+    const pool = [...(satData.stations ?? []), ...(satData.visual ?? [])].filter(
+      (sat, i, arr) => arr.findIndex((x) => x.noradId === sat.noradId) === i
+    );
+    if (pool.length === 0) return;
+    let cancelled = false;
+    let timer = 0;
+    const found: UpcomingPass[] = [];
+    const from = new Date();
+    let i = 0;
+    setUpcomingPasses(null);
+    const step = () => {
+      if (cancelled) return;
+      const end = Math.min(pool.length, i + 15);
+      for (; i < end; i++) {
+        const sat = pool[i];
+        nextPasses(sat.satrec, NORTH_PERTH_COORDS[0], NORTH_PERTH_COORDS[1], from, 24, 10, 60, 3)
+          .filter((pp) => pp.visible)
+          .forEach((pp) => found.push({ ...pp, key: `satellite:${sat.noradId}`, name: sat.noradId === '25544' ? 'ISS' : sat.name }));
+      }
+      if (i < pool.length) timer = window.setTimeout(step, 0);
+      else setUpcomingPasses(found.sort((a, b) => a.rise.getTime() - b.rise.getTime()).slice(0, 8));
+    };
+    timer = window.setTimeout(step, 50);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [layers.satellites, satData.stations, satData.visual]);
+
+  // ---- Track anything ----
+  const contacts = useMemo(
+    () =>
+      buildContacts({
+        flights: layers.flights ? flights : [],
+        milFlights: layers.military ? milFlights : [],
+        vessels: layers.maritime ? vessels : [],
+        iss: layers.satellites ? iss : null,
+        satellites: satList,
+        cameras: layers.cams ? cameras : [],
+        fires: layers.fires ? fires : [],
+        earthquakes: layers.seismic ? earthquakes : [],
+      }),
+    [layers.flights, layers.military, layers.maritime, layers.satellites, layers.cams, layers.fires, layers.seismic, flights, milFlights, vessels, iss, satList, cameras, fires, earthquakes]
+  );
+  const tracked = trackKey ? contacts.find((c) => c.key === trackKey) ?? null : null;
+  if (tracked) lastTrackedRef.current = tracked;
+  const shownTarget = tracked ?? (lastTrackedRef.current?.key === trackKey ? lastTrackedRef.current : null);
+
+  const flightsRef = useRef(flights);
+  flightsRef.current = flights;
+  const vesselsRef = useRef(vessels);
+  vesselsRef.current = vessels;
+  const contactsRef = useRef(contacts);
+  contactsRef.current = contacts;
+
+  const selectContact = useCallback(
+    (c: Contact | null, fly = true) => {
+      setTrackKey(c?.key ?? null);
+      onSelectFlight(c?.kind === 'flight' ? flightsRef.current.find((f) => f.icao24 === c.id) ?? null : null);
+      onSelectVessel?.(c?.kind === 'vessel' ? vesselsRef.current.find((v) => String(v.mmsi) === c.id) ?? null : null);
+      if (!c) return;
+      setIsLocked(true);
+      setIsOrbiting(false);
+      if (fly) mapRef.current?.flyTo({ center: [c.lon, c.lat], zoom: TRACK_ZOOM[c.kind], pitch: c.kind === 'satellite' ? 30 : 60, duration: 1200 });
+    },
+    [onSelectFlight, onSelectVessel]
+  );
+  // Marker click handlers are created once, so they call through a ref to the latest contacts
+  const selectByKeyRef = useRef<(key: string) => void>(() => {});
+  selectByKeyRef.current = (key: string) => {
+    const c = contactsRef.current.find((x) => x.key === key);
+    if (c) selectContact(c);
+  };
+
+  // Keep in step with selections made elsewhere (2D map, side panel)
+  const prevSelRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = selectedFlight ? `flight:${selectedFlight.icao24}` : selectedVessel ? `vessel:${selectedVessel.mmsi}` : null;
+    const prev = prevSelRef.current;
+    prevSelRef.current = key;
+    if (key && key !== trackKey) {
+      setTrackKey(key);
+      setIsLocked(true);
+    } else if (!key && prev && trackKey === prev) {
+      setTrackKey(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedFlight?.icao24, selectedVessel?.mmsi]);
+
+  // A shared link's target: once it shows up in the feed, select it properly
+  useEffect(() => {
+    if (!tracked || !sharedRef.current?.track || sharedRef.current.track !== tracked.key) return;
+    sharedRef.current = { ...sharedRef.current, track: undefined };
+    selectContact(tracked, !sharedRef.current.camera);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracked?.key]);
+
+  // Trails: remember recent fixes for everything that moves, so a newly tracked target already has a trail
+  useEffect(() => {
+    const trails = trailsRef.current;
+    const seen = new Set<string>();
+    contacts.forEach((c) => {
+      if (!MOVING.has(c.kind)) return;
+      seen.add(c.key);
+      const t = trails.get(c.key) ?? [];
+      const last = t[t.length - 1];
+      if (!last || Math.abs(last[0] - c.lon) > 1e-4 || Math.abs(last[1] - c.lat) > 1e-4) {
+        t.push([c.lon, c.lat]);
+        if (t.length > TRAIL_MAX) t.shift();
+        trails.set(c.key, t);
+      }
+    });
+    trails.forEach((_, k) => {
+      if (!seen.has(k) && k !== trackKey) trails.delete(k);
+    });
+    setTrailTick((n) => n + 1);
+  }, [contacts, trackKey]);
+
+  const trackedSat = tracked?.kind === 'satellite' ? activeSats.find((x) => x.noradId === tracked.id) ?? null : null;
+  useEffect(() => {
+    if (!trackedSat || !trackKey) return;
+    trailsRef.current.set(trackKey, groundTrack(trackedSat.satrec, new Date(satNow), 45, 30));
+    setTrailTick((n) => n + 1);
+  }, [trackedSat, trackKey, satNow]);
+  const trackedSatPasses = useMemo(
+    () => (trackedSat ? nextPasses(trackedSat.satrec, NORTH_PERTH_COORDS[0], NORTH_PERTH_COORDS[1], new Date(), 24, 10, 30, 3) : []),
+    // Recompute once a minute, not on every position tick
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trackedSat, Math.floor(satNow / 60_000)]
+  );
+
+  // Draw the tracked target's trail, fading toward its oldest fix
   useEffect(() => {
     const map = mapRef.current;
-    const target = selectedFlight ?? selectedVessel;
-    if (!map || !isFollowing || !target) return;
-    map.easeTo({ center: [target.longitude, target.latitude], duration: 1000 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFollowing, selectedFlight?.latitude, selectedFlight?.longitude, selectedVessel?.latitude, selectedVessel?.longitude]);
+    if (!map) return;
+    const draw = () => {
+      const pts = trackKey ? trailsRef.current.get(trackKey) ?? [] : [];
+      // Satellites cross the antimeridian; split the line where it jumps
+      const lines: [number, number][][] = [[]];
+      pts.forEach((pt, i) => {
+        if (i > 0 && Math.abs(pt[0] - pts[i - 1][0]) > 180) lines.push([]);
+        lines[lines.length - 1].push(pt);
+      });
+      const data: GeoJSON.FeatureCollection = {
+        type: 'FeatureCollection',
+        features: lines
+          .filter((l) => l.length > 1)
+          .map((l) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: l } })),
+      };
+      const color = shownTarget ? KIND_STYLE[shownTarget.kind].color : '#22d3ee';
+      const src = map.getSource('track-trail') as maplibregl.GeoJSONSource | undefined;
+      if (!src) {
+        map.addSource('track-trail', { type: 'geojson', data, lineMetrics: true });
+        map.addLayer({
+          id: 'track-trail-line',
+          type: 'line',
+          source: 'track-trail',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-width': 3 },
+        });
+      } else {
+        src.setData(data);
+      }
+      map.setPaintProperty('track-trail-line', 'line-gradient', [
+        'interpolate',
+        ['linear'],
+        ['line-progress'],
+        0,
+        'rgba(0,0,0,0)',
+        1,
+        color,
+      ]);
+    };
+    if (map.isStyleLoaded()) draw();
+    else map.once('load', draw);
+    return () => {
+      map.off('load', draw);
+    };
+  }, [trailTick, trackKey, shownTarget?.kind, mapInst]);
+
+  // Camera lock: keep the tracked target centred as its position updates (but let the fly-in to a newly
+  // picked target finish first)
+  const lockedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedFlight && !selectedVessel) setIsFollowing(false);
-  }, [selectedFlight, selectedVessel]);
+    const map = mapRef.current;
+    if (!map || !isLocked || !tracked) return;
+    if (lockedKeyRef.current !== tracked.key) {
+      lockedKeyRef.current = tracked.key;
+      if (map.isMoving()) return;
+    }
+    map.easeTo({ center: [tracked.lon, tracked.lat], duration: 1000 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLocked, tracked?.lat, tracked?.lon]);
+
+  // ---- Share link ----
+  const shareView = useCallback(async () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const c = map.getCenter();
+    const url = buildShareUrl({
+      view: '3d',
+      camera: { lat: c.lat, lon: c.lng, zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() },
+      optic: opticMode,
+      layers: (Object.keys(layers) as (keyof typeof layers)[]).filter((k) => layers[k]),
+      track: trackKey ?? undefined,
+    });
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareMsg(trackKey ? 'Link copied (with tracked target)' : 'Link copied');
+    } catch {
+      window.prompt('Copy this link', url);
+      setShareMsg(null);
+      return;
+    }
+    window.setTimeout(() => setShareMsg(null), 2500);
+  }, [layers, opticMode, trackKey]);
+
+  // ---- Wildfire hotspots (CWFIS, last 24 h) ----
+  useEffect(() => {
+    if (!layers.fires) return;
+    let cancelled = false;
+    const load = async () => {
+      const f = await fetchFireHotspots();
+      if (!cancelled && f) setFires(f);
+    };
+    load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load();
+    }, 30 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [layers.fires]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const apply = () => {
+      const data: GeoJSON.FeatureCollection = {
+        type: 'FeatureCollection',
+        features: layers.fires
+          ? fires.map((f) => ({
+              type: 'Feature',
+              properties: { key: `fire:${f.lat},${f.lon},${f.time}`, frp: f.frpMw ?? 0 },
+              geometry: { type: 'Point', coordinates: [f.lon, f.lat] },
+            }))
+          : [],
+      };
+      const src = map.getSource('fires') as maplibregl.GeoJSONSource | undefined;
+      if (src) {
+        src.setData(data);
+        return;
+      }
+      map.addSource('fires', { type: 'geojson', data, attribution: 'Wildfire hotspots © Natural Resources Canada (CWFIS)' });
+      map.addLayer({
+        id: 'fires-glow',
+        type: 'circle',
+        source: 'fires',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'frp'], 0, 6, 100, 16],
+          'circle-color': '#f97316',
+          'circle-opacity': 0.25,
+          'circle-blur': 0.8,
+        },
+      });
+      map.addLayer({
+        id: 'fires-core',
+        type: 'circle',
+        source: 'fires',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'frp'], 0, 2.5, 100, 6],
+          'circle-color': '#fdba74',
+          'circle-stroke-color': '#ea580c',
+          'circle-stroke-width': 1,
+        },
+      });
+      map.on('click', 'fires-core', (e) => {
+        const key = e.features?.[0]?.properties?.key;
+        if (typeof key === 'string') selectByKeyRef.current(key);
+      });
+      map.on('mouseenter', 'fires-core', () => (map.getCanvas().style.cursor = 'pointer'));
+      map.on('mouseleave', 'fires-core', () => (map.getCanvas().style.cursor = ''));
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once('load', apply);
+    return () => {
+      map.off('load', apply);
+    };
+  }, [fires, layers.fires, mapInst]);
+
+  // ---- Satellite dots ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const groupOf = new Map(activeSats.map((x) => [x.noradId, x.group]));
+    const apply = () => {
+      const data: GeoJSON.FeatureCollection = {
+        type: 'FeatureCollection',
+        features: satList
+          .filter((c) => c.id !== '25544' || !iss) // the ISS keeps its own marker
+          .map((c) => ({
+            type: 'Feature',
+            properties: { key: c.key, group: groupOf.get(c.id) ?? 'visual' },
+            geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
+          })),
+      };
+      const src = map.getSource('sats') as maplibregl.GeoJSONSource | undefined;
+      if (src) {
+        src.setData(data);
+        return;
+      }
+      map.addSource('sats', { type: 'geojson', data, attribution: 'Orbits: CelesTrak' });
+      map.addLayer({
+        id: 'sats-core',
+        type: 'circle',
+        source: 'sats',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 2, 8, 4],
+          'circle-color': ['match', ['get', 'group'], ...SAT_GROUPS.flatMap((g) => [g.id, g.color]), '#e9d5ff'] as any,
+          'circle-stroke-color': '#0f172a',
+          'circle-stroke-width': 0.5,
+        },
+      });
+      map.on('click', 'sats-core', (e) => {
+        const key = e.features?.[0]?.properties?.key;
+        if (typeof key === 'string') selectByKeyRef.current(key);
+      });
+      map.on('mouseenter', 'sats-core', () => (map.getCanvas().style.cursor = 'pointer'));
+      map.on('mouseleave', 'sats-core', () => (map.getCanvas().style.cursor = ''));
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once('load', apply);
+    return () => {
+      map.off('load', apply);
+    };
+  }, [satList, activeSats, iss, mapInst]);
+
+  // ---- 4D weather: time ranges for the products that are on ----
+  const wxOn = layers.clouds || layers.lightning || layers.wind;
+  useEffect(() => {
+    if (!wxOn) return;
+    let cancelled = false;
+    let retry = 0;
+    const load = async () => {
+      const wanted = [
+        ...(layers.clouds ? [GEOMET_LAYERS.cloudsDay, GEOMET_LAYERS.cloudsNight] : []),
+        ...(layers.lightning ? [GEOMET_LAYERS.lightning] : []),
+        ...(layers.wind ? [GEOMET_LAYERS.windArrows] : []),
+      ];
+      const ranges = await fetchGeometTimeRanges(wanted);
+      if (cancelled) return;
+      // GeoMet sometimes refuses a burst: try the missing layers again shortly
+      if (!ranges || wanted.some((l) => !ranges[l])) {
+        window.clearTimeout(retry);
+        retry = window.setTimeout(load, 30_000);
+      }
+      if (!ranges) return;
+      // Keep the last good range for a layer if this lookup came back empty
+      setWxRanges((prev) => {
+        const next = { ...prev };
+        Object.entries(ranges).forEach(([k, v]) => {
+          if (v || !(k in next)) next[k] = v;
+        });
+        return next;
+      });
+      setWxBase(floor10(Date.now()));
+    };
+    load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load();
+    }, 10 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.clearTimeout(retry);
+    };
+  }, [wxOn, layers.clouds, layers.lightning, layers.wind]);
+
+  useEffect(() => {
+    if (!wxPlaying) return;
+    const timer = window.setInterval(() => setWxIndex((i) => (i + 1) % WX_STEPS.length), 1300);
+    return () => window.clearInterval(timer);
+  }, [wxPlaying]);
+
+  const wxAt = wxBase + WX_STEPS[wxIndex] * 60_000;
+  const cloudsNight = sunElevationDeg(NORTH_PERTH_COORDS[0], NORTH_PERTH_COORDS[1], new Date(wxAt)) < -6;
+  const cloudLayer = cloudsNight ? GEOMET_LAYERS.cloudsNight : GEOMET_LAYERS.cloudsDay;
+  // Observed products may lag "now" by a scan or two: fall back to their latest time when asked for now
+  const snapObserved = (range: TimeRange | null | undefined) =>
+    snapToRange(range ?? null, WX_STEPS[wxIndex] === 0 && range ? Math.min(wxAt, range.end) : wxAt);
+  const cloudTime = layers.clouds ? snapObserved(wxRanges[cloudLayer]) : null;
+  const lightningTime = layers.lightning ? snapObserved(wxRanges[GEOMET_LAYERS.lightning]) : null;
+  const windTime = layers.wind ? snapToRange(wxRanges[GEOMET_LAYERS.windArrows] ?? null, wxAt) : null;
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const apply = () => {
+      const firstRadar = map.getStyle().layers.find((l) => l.id.startsWith('radar-'))?.id ?? 'roads-layer';
+      setTimedRaster(map, 'wx-clouds', cloudTime ? geometTiles(cloudLayer, cloudTime) : null, 0.75, firstRadar);
+      setTimedRaster(map, 'wx-wind-speed', windTime ? geometTiles(GEOMET_LAYERS.windSpeed, windTime, 'WINDSPEEDKMH') : null, 0.4, firstRadar);
+      setTimedRaster(map, 'wx-lightning', lightningTime ? geometTiles(GEOMET_LAYERS.lightning, lightningTime) : null, 0.9, 'labels-layer');
+      setTimedRaster(map, 'wx-wind-arrows', windTime ? geometTiles(GEOMET_LAYERS.windArrows, windTime, 'WINDARROWKMH') : null, 0.85, 'labels-layer');
+    };
+    if (map.getLayer('roads-layer')) apply();
+    else map.once('load', apply);
+    return () => {
+      map.off('load', apply);
+    };
+  }, [cloudTime, cloudLayer, lightningTime, windTime, mapInst]);
+
+  const wxStatus = [
+    layers.clouds && (cloudTime ? `${cloudsNight ? 'Night clouds' : 'Clouds'} ${wxClock(cloudTime)}` : 'Clouds: observed only, none for this time'),
+    layers.lightning && (lightningTime ? `Lightning ${wxClock(lightningTime)}` : 'Lightning: last 3 h only'),
+    layers.wind && (windTime ? `Wind (HRDPS) ${wxClock(windTime)}` : 'Wind: no forecast for this time'),
+  ].filter(Boolean) as string[];
 
   // ---- Animated Doppler radar ----
   // Keep the frame list fresh (latest 8 ECCC scans) while the radar layer is on
@@ -634,10 +1184,7 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
             <svg class="w-4 h-4 animate-spin" style="animation-duration: 30s" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M3 12h3M18 12h3M12 3v3M12 18v3"/></svg>
             <span data-iss-label class="absolute -bottom-4 whitespace-nowrap text-[8px] bg-slate-950/90 text-purple-300 px-1 rounded border border-purple-500/40 font-mono"></span>
           </div>`;
-        el.onclick = () => {
-          const pos = currentMarkers[id]?.getLngLat();
-          if (pos) map.flyTo({ center: pos, zoom: 3.5, pitch: 40, duration: 1500 });
-        };
+        el.onclick = () => selectByKeyRef.current('satellite:25544');
         currentMarkers[id] = new maplibregl.Marker({ element: el }).setLngLat([iss.longitude, iss.latitude]).addTo(map);
       } else {
         currentMarkers[id].setLngLat([iss.longitude, iss.latitude]);
@@ -756,9 +1303,7 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
               </div>
             </div>
           `;
-          el.onclick = () => {
-            map.flyTo({ center: [mil.longitude, mil.latitude], zoom: 12.5, pitch: 72, duration: 1200 });
-          };
+          el.onclick = () => selectByKeyRef.current(`military:${mil.hex}`);
 
           const marker = new maplibregl.Marker({ element: el })
             .setLngLat([mil.longitude, mil.latitude])
@@ -940,6 +1485,27 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
             <RotateCw className={`w-3 h-3 ${isOrbiting ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">{isOrbiting ? 'ORBITING' : 'ORBIT'}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setHudOn((v) => !v)}
+            aria-pressed={hudOn}
+            className={`flex items-center gap-1 px-2 py-1 rounded border font-bold backdrop-blur-md cursor-pointer ${
+              hudOn ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-950/90 text-cyan-300 border-cyan-500/50 hover:text-white'
+            }`}
+            title="Tactical HUD: boxes and IDs on everything in view"
+          >
+            <ScanLine className="w-3 h-3" />
+            <span className="hidden sm:inline">HUD</span>
+          </button>
+          <button
+            type="button"
+            onClick={shareView}
+            className="flex items-center gap-1 px-2 py-1 rounded border font-bold backdrop-blur-md cursor-pointer bg-slate-950/90 text-cyan-300 border-cyan-500/50 hover:text-white"
+            title="Copy a link to this exact view (camera, look, layers and tracked target)"
+          >
+            <Share2 className="w-3 h-3" />
+            <span className="hidden sm:inline">SHARE</span>
+          </button>
           {GOOGLE_MAPS_KEY && (
             <button
               type="button"
@@ -958,6 +1524,11 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
             </button>
           )}
         </div>
+        {shareMsg && (
+          <div className="mt-1 inline-block px-2 py-1 rounded bg-emerald-500/20 border border-emerald-400/60 text-emerald-200" role="status">
+            {shareMsg}
+          </div>
+        )}
         {isViewMenuOpen && (
           <div className="mt-1 w-44 rounded bg-slate-950/95 border border-cyan-500/50 backdrop-blur-md shadow-2xl overflow-hidden">
             {(
@@ -984,41 +1555,65 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
         )}
       </div>
 
-      {/* TARGET TRACKING CARD (selected aircraft / vessel) */}
-      {(selectedFlight || selectedVessel) && (
-        <div className="absolute top-28 right-3 z-20 w-72 bg-slate-950/95 border border-cyan-400 rounded-lg p-3 font-mono text-xs shadow-[0_0_30px_rgba(0,242,254,0.25)] backdrop-blur-md">
-          <div className="flex items-center justify-between pb-1.5 border-b border-cyan-500/30 mb-2">
-            <div className="flex items-center gap-1.5">
-              <Target className="w-4 h-4 text-cyan-400" />
-              <span className="font-tactical font-bold text-white tracking-wider text-xs">TRACKING // LIVE TELEMETRY</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectFlight(null);
-                onSelectVessel?.(null);
-              }}
-              className="text-slate-400 hover:text-white p-0.5 rounded cursor-pointer"
-              title="Clear target"
+      {/* TACTICAL HUD (canvas over the map) */}
+      {hudOn && <TacticalHud map={mapInst} contacts={contacts} trackedKey={trackKey} mono={opticMode !== 'normal'} />}
+
+      {/* TRACK CARD: locked target, its trail and what's nearby */}
+      {shownTarget && (
+        <div className="absolute top-28 right-3 bottom-24 z-20 pointer-events-none flex flex-col items-end">
+          <div className="pointer-events-auto max-h-full flex">
+            <TrackCard
+              target={shownTarget}
+              all={contacts}
+              radiusKm={nearbyKm}
+              onRadius={setNearbyKm}
+              onSelect={(c) => selectContact(c)}
+              onClose={() => selectContact(null)}
+              locked={isLocked}
+              onToggleLock={() => setIsLocked((l) => !l)}
+              trailPoints={trackKey ? trailsRef.current.get(trackKey)?.length ?? 0 : 0}
             >
-              <X className="w-4 h-4" />
-            </button>
+              {!tracked && (
+                <p className="text-[10px] text-amber-300">Not in the latest feed. Showing its last known position.</p>
+              )}
+              {trackedSat && (
+                <div className="pt-1.5 border-t border-slate-800 text-[10px]">
+                  <div className="text-purple-200 font-bold mb-0.5">NEXT PASSES OVER LISTOWEL</div>
+                  {trackedSatPasses.length === 0 ? (
+                    <p className="text-slate-500">None above 10° in the next 24 h.</p>
+                  ) : (
+                    <ul className="space-y-0.5">
+                      {trackedSatPasses.map((pp) => (
+                        <li key={pp.rise.getTime()} className="text-slate-300">
+                          {pp.rise.toLocaleString('en-CA', { timeZone: 'America/Toronto', weekday: 'short', hour: 'numeric', minute: '2-digit' })}
+                          {' '}· up to {pp.maxElevationDeg}°{' '}
+                          <span className={pp.visible ? 'text-emerald-300' : 'text-slate-500'}>{pp.visible ? 'visible' : 'not visible'}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="text-[9px] text-slate-500 mt-0.5">Elements epoch {trackedSat.epoch.slice(0, 16).replace('T', ' ')} UTC</p>
+                </div>
+              )}
+            </TrackCard>
           </div>
-          <TargetSummary flight={selectedFlight} vessel={selectedVessel} />
-          <div className="pt-2 mt-2 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={() => setIsFollowing((f) => !f)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[10px] font-tactical font-bold cursor-pointer transition-colors ${
-                isFollowing
-                  ? 'bg-cyan-500 text-black shadow-[0_0_12px_#00f2fe]'
-                  : 'bg-black/60 text-cyan-400 border border-cyan-500/50 hover:bg-cyan-950/40'
-              }`}
-            >
-              {isFollowing ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-              {isFollowing ? 'FOLLOWING TARGET' : 'FOLLOW TARGET'}
-            </button>
-          </div>
+        </div>
+      )}
+
+      {/* 4D WEATHER TIMELINE */}
+      {wxOn && (
+        <div className="absolute bottom-[7.5rem] sm:bottom-[4.5rem] left-1/2 -translate-x-1/2 z-20">
+          <Weather4DControl
+            index={wxIndex}
+            onIndex={(i) => {
+              setWxPlaying(false);
+              setWxIndex(i);
+            }}
+            playing={wxPlaying}
+            onTogglePlay={() => setWxPlaying((p) => !p)}
+            baseMs={wxBase}
+            status={wxStatus}
+          />
         </div>
       )}
 
@@ -1083,6 +1678,27 @@ export const GodsEye3DView: React.FC<GodsEye3DViewProps> = ({
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {/* SATELLITE GROUPS + VISIBLE PASSES */}
+      {layers.satellites && (
+        <div className="absolute bottom-28 sm:bottom-14 left-3 sm:left-4 z-20">
+          <SatellitePanel
+            enabled={satGroups}
+            counts={Object.fromEntries(SAT_GROUPS.map((g) => [g.id, satData[g.id]?.length])) as Partial<Record<SatGroupId, number>>}
+            loading={satLoading}
+            onToggle={(g) =>
+              setSatGroups((prev) => {
+                const next = new Set(prev);
+                if (next.has(g)) next.delete(g);
+                else next.add(g);
+                return next;
+              })
+            }
+            passes={upcomingPasses}
+            onPick={(key) => selectByKeyRef.current(key)}
+          />
         </div>
       )}
 

@@ -177,6 +177,10 @@ export interface ActiveLayers {
   seismic: boolean;
   drought: boolean;
   satellites: boolean;
+  lightning: boolean;
+  clouds: boolean;
+  wind: boolean;
+  fires: boolean;
 }
 
 export type OpticMode = 'normal' | 'flir' | 'nvg' | 'crt';

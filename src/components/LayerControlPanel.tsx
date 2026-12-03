@@ -17,6 +17,9 @@ import {
   X,
   Building2,
   Camera,
+  Zap,
+  Cloud,
+  Flame,
 } from 'lucide-react';
 import { ActiveLayers, OpticMode } from '../services/types';
 
@@ -82,7 +85,7 @@ export const LayerControlPanel: React.FC<LayerControlPanelProps> = ({
     {
       key: 'radar',
       label: 'Live Doppler Radar',
-      sublabel: 'RainViewer radar composite',
+      sublabel: 'Environment Canada radar (3D) / RainViewer (2D)',
       icon: <CloudRain className="w-4 h-4" />,
       color: 'text-cyan-400',
       badge: 'LIVE DOPPLER',
@@ -158,6 +161,38 @@ export const LayerControlPanel: React.FC<LayerControlPanelProps> = ({
       icon: <Satellite className="w-4 h-4" />,
       color: 'text-purple-400',
       badge: 'ISS LIVE',
+    },
+    {
+      key: 'lightning',
+      label: 'Lightning',
+      sublabel: 'Environment Canada lightning density, 10-min (3D view)',
+      icon: <Zap className="w-4 h-4" />,
+      color: 'text-yellow-300',
+      badge: 'ECCC CLDN',
+    },
+    {
+      key: 'clouds',
+      label: 'Satellite Clouds',
+      sublabel: 'GOES-East imagery, scrub the last 3 h (3D view)',
+      icon: <Cloud className="w-4 h-4" />,
+      color: 'text-slate-300',
+      badge: 'GOES-EAST',
+    },
+    {
+      key: 'wind',
+      label: 'Forecast Wind',
+      sublabel: 'HRDPS 2.5 km model, next 24 h (3D view)',
+      icon: <Wind className="w-4 h-4" />,
+      color: 'text-sky-300',
+      badge: 'HRDPS',
+    },
+    {
+      key: 'fires',
+      label: 'Wildfire Hotspots',
+      sublabel: 'Satellite detections, last 24 h (CWFIS, 3D view)',
+      icon: <Flame className="w-4 h-4" />,
+      color: 'text-orange-400',
+      badge: 'CWFIS',
     },
   ];
 

@@ -71,18 +71,14 @@ export function getRadarTileUrl(host: string, path: string, colorScheme: number 
 
 // Environment Canada (GeoMet) radar scan times, newest last.
 // The WMS time dimension is "start/end/PT6M"; we take the latest `count` steps.
+// The range comes from /api/wx-times, which caches GeoMet's GetCapabilities for all visitors.
 export async function fetchEcccRadarTimes(count = 8): Promise<string[]> {
   try {
-    const res = await fetch(
-      'https://geo.weather.gc.ca/geomet?service=WMS&version=1.3.0&request=GetCapabilities&layer=RADAR_1KM_RRAI'
-    );
+    const res = await fetch('/api/wx-times?layers=RADAR_1KM_RRAI');
     if (!res.ok) return [];
-    const xml = await res.text();
-    const m = xml.match(/<Dimension name="time"[^>]*>\s*([^/<\s]+)\/([^/<\s]+)\/PT(\d+)M\s*<\/Dimension>/);
-    if (!m) return [];
-    const start = Date.parse(m[1]);
-    const end = Date.parse(m[2]);
-    const stepMs = Number(m[3]) * 60_000;
+    const range = (await res.json())?.ranges?.RADAR_1KM_RRAI;
+    if (!range) return [];
+    const { start, end, stepMs } = range as { start: number; end: number; stepMs: number };
     if (!Number.isFinite(start) || !Number.isFinite(end) || !stepMs) return [];
     const times: string[] = [];
     for (let t = end; t >= start && times.length < count; t -= stepMs) {
