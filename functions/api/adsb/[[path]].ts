@@ -18,6 +18,8 @@ interface CachedBody {
   at: number;
 }
 const memory = new Map<string, CachedBody>(); // per isolate
+const BACKOFF_S = 180;
+const backedOff = new Map<string, number>(); // host -> retry-after time (ms), per isolate
 
 const jsonHeaders = (extra: Record<string, string> = {}) => ({
   'Content-Type': 'application/json',
@@ -69,12 +71,28 @@ export const onRequest: PagesFunction = async (context) => {
     return reply(body, 'HIT');
   }
 
-  // 2. Upstreams in order: adsb.lol, then adsb.fi
+  // 2. Upstreams in order: adsb.lol, then adsb.fi. A source that refused us (403/429) is left alone for
+  //    BACKOFF_S: adsb.fi counts refused requests toward a temporary IP ban, and retrying only prolongs it.
   const failures: string[] = [];
   for (const upstream of UPSTREAMS) {
     const target = `${upstream(targetPath)}${url.search}`;
     const host = new URL(target).hostname;
+    const backoffKey = new Request(`${url.origin}/__adsb-cache/backoff/${host}`);
+    const until = backedOff.get(host) ?? 0;
+    const sharedBackoff = until > now ? true : cache ? !!(await cache.match(backoffKey).catch(() => undefined)) : false;
+    if (sharedBackoff) {
+      failures.push(`${host}:backoff`);
+      continue;
+    }
     const r = await fetchUpstream(target, targetPath === '/mil' ? 9000 : 6000);
+    if (r.status === '403' || r.status === '429') {
+      backedOff.set(host, now + BACKOFF_S * 1000);
+      if (cache) {
+        context.waitUntil(
+          cache.put(backoffKey, new Response('1', { headers: { 'Cache-Control': `public, max-age=${BACKOFF_S}` } })).catch(() => undefined)
+        );
+      }
+    }
     if (r.ok) {
       memory.set(key, { body: r.body, at: now });
       if (cache) {
