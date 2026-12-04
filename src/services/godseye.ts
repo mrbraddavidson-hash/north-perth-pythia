@@ -117,54 +117,50 @@ function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): 
   return Math.round(R * c * 10) / 10;
 }
 
-// 1. Fetch live military aircraft from adsb.lol /v2/mil
+// 1. Fetch live military aircraft from adsb.lol /v2/mil (adsb.fi as fallback, via the proxy).
+// Throws when the feed is unavailable so the caller keeps the last good list instead of clearing the map.
 export async function fetchLiveMilitaryFlights(): Promise<MilitaryFlight[]> {
-  try {
-    const isLocal =
-      typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-    const url = isLocal ? 'https://api.adsb.lol/v2/mil' : '/api/adsb/mil';
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = await res.json();
-    const acList: any[] = data.ac || [];
+  const isLocal =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const url = isLocal ? 'https://api.adsb.lol/v2/mil' : '/api/adsb/mil';
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Military flight feed unavailable (HTTP ${res.status})`);
+  const data = await res.json();
+  const acList: any[] = data.ac || [];
 
-    const listowelLat = NORTH_PERTH_COORDS[0];
-    const listowelLon = NORTH_PERTH_COORDS[1];
+  const listowelLat = NORTH_PERTH_COORDS[0];
+  const listowelLon = NORTH_PERTH_COORDS[1];
 
-    // Filter for aircraft within Great Lakes / Ontario / Canadian airspace buffer
-    // lat: 40 to 48, lon: -85 to -74
-    const regionalFlights: MilitaryFlight[] = acList
-      .filter((ac) => {
-        const lat = ac.lat;
-        const lon = ac.lon;
-        return (
-          typeof lat === 'number' &&
-          typeof lon === 'number' &&
-          lat >= 40.0 &&
-          lat <= 48.0 &&
-          lon >= -85.0 &&
-          lon <= -74.0
-        );
-      })
-      .map((ac) => ({
-        hex: ac.hex,
-        callsign: (ac.flight || ac.r || 'MIL-AIRCRAFT').trim(),
-        registration: ac.r,
-        aircraftType: ac.t,
-        latitude: ac.lat,
-        longitude: ac.lon,
-        altitudeFeet: typeof ac.alt_baro === 'number' ? ac.alt_baro : null,
-        speedKnots: typeof ac.gs === 'number' ? Math.round(ac.gs) : null,
-        headingDeg: typeof ac.track === 'number' ? Math.round(ac.track) : null,
-        squawk: ac.squawk,
-        distanceKmToListowel: getDistanceKm(listowelLat, listowelLon, ac.lat, ac.lon),
-      }))
-      .sort((a, b) => a.distanceKmToListowel - b.distanceKmToListowel);
+  // Filter for aircraft within Great Lakes / Ontario / Canadian airspace buffer
+  // lat: 40 to 48, lon: -85 to -74
+  const regionalFlights: MilitaryFlight[] = acList
+    .filter((ac) => {
+      const lat = ac.lat;
+      const lon = ac.lon;
+      return (
+        typeof lat === 'number' &&
+        typeof lon === 'number' &&
+        lat >= 40.0 &&
+        lat <= 48.0 &&
+        lon >= -85.0 &&
+        lon <= -74.0
+      );
+    })
+    .map((ac) => ({
+      hex: ac.hex,
+      callsign: (ac.flight || ac.r || 'MIL-AIRCRAFT').trim(),
+      registration: ac.r,
+      aircraftType: ac.t,
+      latitude: ac.lat,
+      longitude: ac.lon,
+      altitudeFeet: typeof ac.alt_baro === 'number' ? ac.alt_baro : null,
+      speedKnots: typeof ac.gs === 'number' ? Math.round(ac.gs) : null,
+      headingDeg: typeof ac.track === 'number' ? Math.round(ac.track) : null,
+      squawk: ac.squawk,
+      distanceKmToListowel: getDistanceKm(listowelLat, listowelLon, ac.lat, ac.lon),
+    }))
+    .sort((a, b) => a.distanceKmToListowel - b.distanceKmToListowel);
 
-    return regionalFlights;
-  } catch (err) {
-    console.warn('Military flight feed unavailable:', err);
-    return [];
-  }
+  return regionalFlights;
 }
